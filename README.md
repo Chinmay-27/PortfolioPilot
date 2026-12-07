@@ -35,6 +35,11 @@ The **Brief** page builds a pre-market outlook for a long-term investor: Nifty's
 3. **Verdict** (`verdict.ts`): your local Claude Code (`claude -p --safe-mode`, no tools) turns those numbers into a structured call. No API key needed — it uses your Claude login. If it fails, the brief still saves the numbers.
 4. **Scoring** (`store.ts`): after each close, the call is graded against Nifty's actual move, building a track record.
 
+5. **Signals** (`src/lib/signals.ts`): Buy more / Hold / Sell per holding over 20 trading days from trend and momentum rules, shown only when a 5-year backtest on that holding beat simply holding; no Buy above 25% weight.
+6. **Events** (`src/lib/events.ts`, `/events`): results, dividends, RBI/Fed decisions, CPI and other scheduled events for the next 30 days, found daily by Claude Code with web search (each with a source link), plus manual entries.
+
+7. **Insights** (`src/lib/insights/`, `/insights`): 3 years of daily returns per holding regressed on market, sector, commodity and currency moves to find its drivers; unusual days (beyond what the drivers explain) are researched via Claude Code web search and grouped by cause, with what happened over the next 5 and 20 days.
+
 Set `BRIEF_MODEL` (default `sonnet`) or `CLAUDE_BIN` in `.env` to change the model or the `claude` path.
 
 ## How it works

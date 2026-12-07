@@ -1,8 +1,13 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { RefreshButton } from "@/components/refresh-button";
-import { getPortfolio, type Holding } from "@/lib/data";
+import { after } from "next/server";
+import { getPortfolio, todayIso, type Holding } from "@/lib/data";
+import { addDays, CATEGORIES, eventAffectsHolding, readUpcomingEvents, refreshEvents, type MarketEvent } from "@/lib/events";
+import { EventList, eventDay } from "@/components/event-list";
 import { GROWW_APPROVE_URL } from "@/lib/groww";
+import { getSignals, HORIZON_DAYS, type HoldingSignal } from "@/lib/signals";
+import { SignalBadge } from "@/components/signal-badge";
 import { DASH, money, percent, quantity, signedMoney, splitSymbol, tone } from "@/lib/format";
 
 export default function DashboardPage() {
@@ -26,6 +31,19 @@ export default function DashboardPage() {
 
 async function Dashboard() {
   const { holdings, closed, summary, broker, pricesUpdatedAt, anyStale } = await getPortfolio();
+  const signals = await getSignals(holdings);
+  const today = todayIso();
+  const events = readUpcomingEvents(undefined, today);
+  const holdingRefs = holdings.map((h) => ({ symbol: h.symbol, name: h.name }));
+  // Keep the events list fresh without slowing the page; refreshEvents runs at most once a day.
+  after(() => refreshEvents(holdingRefs));
+  const nextEvent = new Map(
+    holdingRefs.flatMap((h) => {
+      const e = events.find((ev) => ev.importance !== "low" && eventAffectsHolding(ev, h));
+      return e ? [[h.symbol, e] as const] : [];
+    }),
+  );
+  const soon = events.filter((e) => e.importance !== "low" && e.date <= addDays(today, 14)).slice(0, 5);
   const syncStatus = broker && <BrokerStatus broker={broker} />;
 
   if (holdings.length === 0 && closed.length === 0) {
@@ -91,6 +109,18 @@ async function Dashboard() {
         <Stat label="Holdings" value={String(holdings.length)} sub={pricesUpdatedAt ? `Prices as of ${timeIst(pricesUpdatedAt)}` : undefined} small />
       </section>
 
+      {soon.length > 0 && (
+        <section>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">Coming up · next 2 weeks</h2>
+            <Link href="/events" className="text-xs text-zinc-500 underline dark:text-zinc-400">All events</Link>
+          </div>
+          <div className="card">
+            <EventList events={soon} today={today} compact />
+          </div>
+        </section>
+      )}
+
       {anyStale && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
           Some prices couldn&apos;t be refreshed and are showing the last known value.
@@ -98,7 +128,14 @@ async function Dashboard() {
       )}
 
       {holdings.length > 0 && (
-        <HoldingsTable holdings={holdings} fromBroker={Boolean(broker?.active)} missingHistory={summary.missingHistory} />
+        <HoldingsTable
+          holdings={holdings}
+          signals={signals}
+          nextEvent={nextEvent}
+          today={today}
+          fromBroker={Boolean(broker?.active)}
+          missingHistory={summary.missingHistory}
+        />
       )}
 
       {closed.length > 0 && (
@@ -134,10 +171,16 @@ async function Dashboard() {
 
 function HoldingsTable({
   holdings,
+  signals,
+  nextEvent,
+  today,
   fromBroker,
   missingHistory,
 }: {
   holdings: Holding[];
+  signals: Map<string, HoldingSignal>;
+  nextEvent: Map<string, MarketEvent>;
+  today: string;
   fromBroker: boolean;
   missingHistory: boolean;
 }) {
@@ -158,12 +201,18 @@ function HoldingsTable({
               <th className="th">Dividends</th>
               <th className="th">XIRR</th>
               <th className="th">Weight</th>
+              <th className="th text-left" title={`Rules-based signal for the next ${HORIZON_DAYS} trading days`}>
+                Signal · {HORIZON_DAYS}d
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100 text-right dark:divide-zinc-800">
             {holdings.map((h) => (
               <tr key={h.symbol} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                <td className="td text-left"><StockName symbol={h.symbol} name={h.name} /></td>
+                <td className="td text-left">
+                  <StockName symbol={h.symbol} name={h.name} />
+                  {nextEvent.get(h.symbol) && <EventChip event={nextEvent.get(h.symbol)!} today={today} />}
+                </td>
                 <td className="td">{quantity(h.quantity)}</td>
                 <td className="td">{money(h.avgCost)}</td>
                 <td className="td">
@@ -189,13 +238,9 @@ function HoldingsTable({
                 >
                   {percent(h.xirr)}
                 </td>
-                <td className="td">
-                  <div className="flex items-center justify-end gap-2">
-                    <div className="h-1.5 w-12 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                      <div className="h-full rounded-full bg-zinc-500" style={{ width: `${h.weight * 100}%` }} />
-                    </div>
-                    <span className="w-12">{percent(h.weight, { signed: false })}</span>
-                  </div>
+                <td className="td">{percent(h.weight, { signed: false })}</td>
+                <td className="td text-left">
+                  {signals.get(h.symbol) ? <SignalBadge signal={signals.get(h.symbol)!} /> : DASH}
                 </td>
               </tr>
             ))}
@@ -213,7 +258,9 @@ function HoldingsTable({
           </>
         ) : (
           "XIRR is shown once a position is at least 30 days old."
-        )}
+        )}{" "}
+        Signals use trend and momentum rules, and only show Buy or Sell when that signal beat simply holding on the
+        holding&apos;s own past {HORIZON_DAYS}-day returns; hover for the evidence. They are mechanical, not advice.
       </p>
     </section>
   );
@@ -246,6 +293,18 @@ function BrokerStatus({
       <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
       Holdings synced from {broker.name} at {timeIst(broker.syncedAt)}
     </p>
+  );
+}
+
+function EventChip({ event, today }: { event: MarketEvent; today: string }) {
+  return (
+    <div
+      title={`${event.title}${event.confirmed ? "" : " (expected date)"}${event.why ? ` — ${event.why}` : ""}`}
+      className="mt-1 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+    >
+      ◷ {CATEGORIES[event.category]} · {eventDay(event.date, today)}
+      {!event.confirmed && " (exp.)"}
+    </div>
   );
 }
 

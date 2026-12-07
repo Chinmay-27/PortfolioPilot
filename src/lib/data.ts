@@ -69,6 +69,12 @@ export function readOpenSymbols() {
   return [...positions.values()].filter((p) => p.quantity > 0).map((p) => p.symbol);
 }
 
+/** Current holdings with company names, for event lookups and labels. */
+export function readHoldingRefs() {
+  const names = companyNames();
+  return readOpenSymbols().map((symbol) => ({ symbol, name: names[symbol] ?? null }));
+}
+
 /** Symbols that appear in transactions or the broker snapshot. */
 export function readKnownSymbols() {
   const traded = db.prepare("SELECT DISTINCT symbol FROM transactions").all() as { symbol: string }[];

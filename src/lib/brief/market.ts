@@ -81,13 +81,30 @@ async function fetchChart(symbol: string, range: string): Promise<ChartResult | 
 function toBars(chart: ChartResult): Bar[] {
   const tz = chart.meta.exchangeTimezoneName ?? "UTC";
   const quote = chart.indicators.quote[0];
-  return (chart.timestamp ?? [])
+  const timestamps = chart.timestamp ?? [];
+  return timestamps
     .map((t, i) => ({
       date: new Date(t * 1000).toLocaleDateString("en-CA", { timeZone: tz }),
       open: quote.open[i] ?? null,
-      close: quote.close[i],
+      // Yahoo often leaves the latest daily bar's close empty; use the live price instead.
+      close: quote.close[i] ?? (i === timestamps.length - 1 ? chart.meta.regularMarketPrice : null),
     }))
     .filter((b): b is Bar => typeof b.close === "number");
+}
+
+/**
+ * Holdings whose Yahoo daily history is unreliable, mapped to a series that tracks the
+ * same underlying. Used for history-based analysis only; live prices still use the holding.
+ */
+export const HISTORY_PROXIES: Record<string, { symbol: string; reason: string }> = {
+  "TATSILV.NS": {
+    symbol: "SILVERBEES.NS",
+    reason: "Yahoo's Tata Silver ETF history is mostly stale, so Nippon's silver ETF (same domestic silver price) stands in",
+  },
+};
+
+export function historySymbol(symbol: string) {
+  return HISTORY_PROXIES[symbol]?.symbol ?? symbol;
 }
 
 export async function fetchHistory(symbol: string, range: string) {

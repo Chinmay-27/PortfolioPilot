@@ -58,6 +58,67 @@ const SCHEMA = `
     last_error       TEXT                     -- set when the latest sync failed
   );
 
+  -- Latest rules-based signal per holding, recomputed once per IST date.
+  CREATE TABLE IF NOT EXISTS signals (
+    symbol        TEXT PRIMARY KEY,
+    computed_date TEXT NOT NULL,              -- YYYY-MM-DD (IST)
+    data          TEXT NOT NULL               -- JSON SignalResult
+  );
+
+  -- Every signal as first issued each day, graded once its horizon has passed.
+  CREATE TABLE IF NOT EXISTS signal_log (
+    symbol      TEXT NOT NULL,
+    signal_date TEXT NOT NULL,                -- date of the bar the signal was computed on
+    signal      TEXT NOT NULL,
+    price       REAL NOT NULL,
+    outcome_pct REAL,                         -- return over the horizon, once known
+    PRIMARY KEY (symbol, signal_date)
+  );
+
+  -- What drives each holding (factor sensitivities, unusual days), recomputed once per IST date.
+  CREATE TABLE IF NOT EXISTS driver_profiles (
+    symbol        TEXT PRIMARY KEY,
+    computed_date TEXT NOT NULL,
+    data          TEXT NOT NULL               -- JSON StoredProfile
+  );
+
+  -- Why a holding moved unusually on a given day, researched once via web search.
+  CREATE TABLE IF NOT EXISTS move_research (
+    symbol        TEXT NOT NULL,
+    move_date     TEXT NOT NULL,
+    cause         TEXT NOT NULL,              -- see CAUSES in insights/research.ts
+    summary       TEXT NOT NULL,
+    confidence    TEXT NOT NULL,              -- high | medium | low | none
+    sources       TEXT NOT NULL,              -- JSON array of URLs
+    researched_at INTEGER NOT NULL,
+    PRIMARY KEY (symbol, move_date)
+  );
+
+  -- Scheduled events that can move prices: auto-found via web search, or added by hand.
+  CREATE TABLE IF NOT EXISTS events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_date  TEXT    NOT NULL,             -- YYYY-MM-DD (IST)
+    time_ist    TEXT,                         -- HH:MM, if known
+    title       TEXT    NOT NULL,
+    category    TEXT    NOT NULL,
+    affects     TEXT    NOT NULL,             -- JSON array: holding symbols and/or MARKET, GOLD, SILVER
+    importance  TEXT    NOT NULL,             -- high | medium | low
+    why         TEXT,
+    source_url  TEXT,
+    confirmed   INTEGER NOT NULL DEFAULT 0,   -- 1 = officially announced date
+    origin      TEXT    NOT NULL,             -- auto | manual
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_events_date ON events (event_date);
+
+  CREATE TABLE IF NOT EXISTS events_refresh (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    attempted_at INTEGER,
+    refreshed_at INTEGER,
+    last_error   TEXT,
+    cost_usd     REAL
+  );
+
   -- One pre-market brief per IST date; regenerating replaces it.
   CREATE TABLE IF NOT EXISTS briefs (
     brief_date    TEXT PRIMARY KEY,           -- YYYY-MM-DD (IST)

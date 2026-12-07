@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { GenerateBriefButton } from "@/components/generate-brief-button";
+import { generateBrief } from "@/app/actions";
+import { LongActionButton } from "@/components/long-action-button";
 import { getBriefPage } from "@/lib/brief";
 import type { Brief } from "@/lib/brief/store";
 import { FLAT_BAND_PCT } from "@/lib/brief/store";
-import type { Mood } from "@/lib/brief/verdict";
+import type { Mood, Verdict } from "@/lib/brief/verdict";
+import { HORIZON_DAYS, signalLabel, type HoldingSignal } from "@/lib/signals";
+import { SignalBadge } from "@/components/signal-badge";
+import { EventList } from "@/components/event-list";
 import { DASH, date as formatDate, pctPoints, signedMoney, splitSymbol, tone } from "@/lib/format";
 
 const MOOD: Record<Mood, { label: string; className: string }> = {
@@ -44,7 +48,13 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
               {brief?.data.analysis.marketOpen && " · after market open"}
             </p>
           </div>
-          {isToday && <GenerateBriefButton label={brief ? "Regenerate" : "Generate today's brief"} />}
+          {isToday && (
+            <LongActionButton
+              action={generateBrief}
+              label={brief ? "Regenerate" : "Generate today's brief"}
+              hint="Fetching markets, news and events, then asking Claude. Usually under a minute."
+            />
+          )}
         </div>
 
         {brief ? (
@@ -221,6 +231,19 @@ function BriefBody({ brief }: { brief: Brief }) {
         </section>
       )}
 
+      {/* Upcoming events */}
+      {brief.data.events && brief.data.events.length > 0 && (
+        <section>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">Coming up this week</h2>
+            <Link href="/events" className="text-xs text-zinc-500 underline dark:text-zinc-400">All events</Link>
+          </div>
+          <div className="card">
+            <EventList events={brief.data.events} today={brief.date} compact />
+          </div>
+        </section>
+      )}
+
       {/* Portfolio impact */}
       {analysis.portfolio.holdings.length > 0 && (
         <section>
@@ -240,6 +263,7 @@ function BriefBody({ brief }: { brief: Brief }) {
                   <th className="th">Exp. move</th>
                   <th className="th">≈ ₹</th>
                   <th className="th">vs avg cost</th>
+                  <th className="th text-left">Signal · {HORIZON_DAYS}d</th>
                   <th className="th text-left">Outlook</th>
                 </tr>
               </thead>
@@ -256,6 +280,9 @@ function BriefBody({ brief }: { brief: Brief }) {
                       <td className={`td text-right ${tone(h.estPct)}`}>{pctPoints(h.estPct)}</td>
                       <td className={`td text-right ${tone(h.estRs)}`}>{signedMoney(h.estRs)}</td>
                       <td className={`td text-right ${tone(h.vsAvgCostPct)}`}>{pctPoints(h.vsAvgCostPct, 1)}</td>
+                      <td className="td text-left whitespace-normal">
+                        <BriefSignal rules={brief.data.signals?.[h.symbol]} call={call} />
+                      </td>
                       <td className="td max-w-80 text-left whitespace-normal">
                         {call ? (
                           <>
@@ -342,6 +369,26 @@ function BriefBody({ brief }: { brief: Brief }) {
         </p>
       </section>
     </>
+  );
+}
+
+/**
+ * The rules signal, softened to Hold if Claude flagged news against acting on it.
+ * Claude may only move a Buy or Sell to Hold; any other change is ignored.
+ */
+function BriefSignal({ rules, call }: { rules?: HoldingSignal; call?: Verdict["holdings"][number] }) {
+  if (!rules) return DASH;
+  const softened = call?.signal === "HOLD" && rules.signal !== "HOLD";
+  const shown: HoldingSignal = softened ? { ...rules, signal: "HOLD", heldBack: call.signalNote || "Today's news" } : rules;
+  return (
+    <div className="space-y-0.5">
+      <SignalBadge signal={shown} compact={softened} />
+      {softened && (
+        <div className="max-w-48 text-[11px] text-zinc-500 dark:text-zinc-400">
+          Rules: {signalLabel(rules.signal)}. Held because: {call.signalNote}
+        </div>
+      )}
+    </div>
   );
 }
 

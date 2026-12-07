@@ -26,13 +26,15 @@ export type HoldingInput = {
   avgCost: number;
   price: number | null;
   dayChangePct: number | null;
+  /** Measured sensitivity to Nifty over the last 3 years, if known. */
+  niftyBeta?: number | null;
 };
 
 const DRIVER_LABEL: Record<Driver, string> = {
   gold: "Gold in ₹ overnight",
   silver: "Silver in ₹ overnight",
   index: "Nifty expected open",
-  stock: "Market (assumes it moves with Nifty)",
+  stock: "Market (assumes it moves 1:1 with Nifty)",
 };
 
 function pct(a: number, b: number) {
@@ -116,14 +118,21 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
   const impacts = holdings.map((h) => {
     const driver = classifyHolding(h.symbol, h.name);
     // After the open, use each holding's actual move instead of the estimate.
-    const estPct = marketOpen && h.dayChangePct !== null ? h.dayChangePct * 100 : driverPct[driver];
+    // Stocks scale the Nifty estimate by their own measured sensitivity, when known.
+    const beta = driver === "stock" && h.niftyBeta != null ? h.niftyBeta : null;
+    const estimate = beta !== null && gapPct !== null ? gapPct * beta : driverPct[driver];
+    const estPct = marketOpen && h.dayChangePct !== null ? h.dayChangePct * 100 : estimate;
     return {
       symbol: h.symbol,
       name: h.name,
       weight: h.weight,
       value: h.value,
       driver,
-      driverLabel: marketOpen ? "Actual move today" : DRIVER_LABEL[driver],
+      driverLabel: marketOpen
+        ? "Actual move today"
+        : beta !== null
+          ? `Nifty open × ${beta.toFixed(2)} (its measured sensitivity)`
+          : DRIVER_LABEL[driver],
       estPct,
       estRs: h.value !== null && estPct !== null ? (h.value * estPct) / 100 : null,
       vsAvgCostPct: h.price !== null && h.avgCost > 0 ? pct(h.price, h.avgCost) : null,

@@ -2,6 +2,8 @@ import { db } from "../db";
 import type { BriefAnalysis } from "./analysis";
 import { fetchHistory, istDate, type MarketData, type Reading } from "./market";
 import type { Headline } from "./news";
+import type { MarketEvent } from "../events";
+import type { HoldingSignal } from "../signals";
 import type { Mood, Verdict } from "./verdict";
 
 /** Nifty must close more than this far from the previous close to count as "up" or "down". */
@@ -12,6 +14,10 @@ export type BriefData = {
   readings: Reading[];
   missing: string[];
   headlines: Headline[];
+  /** Rules signals per holding at generation time (absent on briefs made before signals existed). */
+  signals?: Record<string, HoldingSignal>;
+  /** Events in the following week, as known when the brief was made. */
+  events?: MarketEvent[];
   costUsd: number | null;
 };
 
@@ -65,6 +71,8 @@ export function saveBrief(
   market: MarketData,
   analysis: BriefAnalysis,
   headlines: Headline[],
+  signals: Map<string, HoldingSignal>,
+  events: MarketEvent[],
   result: { verdict: Verdict | null; error: string | null; costUsd: number | null },
 ) {
   const data: BriefData = {
@@ -72,6 +80,8 @@ export function saveBrief(
     readings: Object.values(market.readings),
     missing: market.missing,
     headlines,
+    signals: Object.fromEntries(signals),
+    events,
     costUsd: result.costUsd,
   };
   db.prepare(

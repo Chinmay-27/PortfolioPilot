@@ -2,7 +2,11 @@
 
 import { refresh } from "next/cache";
 import { db } from "@/lib/db";
-import { readKnownSymbols, readOpenSymbols, readTransactions, todayIso } from "@/lib/data";
+import { readHoldingRefs, readKnownSymbols, readOpenSymbols, readTransactions, todayIso } from "@/lib/data";
+import {
+  BROAD_TARGETS, CATEGORIES, deleteEventById, insertManualEvent, readRefreshState, refreshEvents,
+  type Category, type Importance,
+} from "@/lib/events";
 import { createBrief } from "@/lib/brief";
 import { syncGroww } from "@/lib/groww";
 import { buildPositions, OversellError, type Transaction } from "@/lib/portfolio";
@@ -150,4 +154,52 @@ export async function generateBrief(): Promise<FormState> {
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) };
   }
+}
+
+export async function refreshEventsNow(): Promise<FormState> {
+  await refreshEvents(readHoldingRefs(), { force: true });
+  refresh();
+  const error = readRefreshState()?.last_error;
+  return error ? { ok: false, message: error } : { ok: true, message: "Events updated." };
+}
+
+export async function addEvent(_prev: FormState, formData: FormData): Promise<FormState> {
+  const values = formValues(formData);
+  const fail = (message: string): FormState => ({ ok: false, message, values });
+
+  const date = field(formData, "date");
+  const time = field(formData, "time");
+  const title = field(formData, "title");
+  const category = field(formData, "category");
+  const importance = field(formData, "importance");
+  const source = field(formData, "source");
+  const allowed = new Set<string>([...BROAD_TARGETS, ...readOpenSymbols()]);
+  const affects = formData.getAll("affects").map(String).filter((a) => allowed.has(a));
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Enter a valid date.");
+  if (time && !/^\d{2}:\d{2}$/.test(time)) return fail("Enter the time as HH:MM.");
+  if (!title) return fail("Give the event a title.");
+  if (!(category in CATEGORIES)) return fail("Choose a category.");
+  if (!["high", "medium", "low"].includes(importance)) return fail("Choose an importance.");
+  if (affects.length === 0) return fail("Choose at least one thing it affects.");
+  if (source && !/^https?:\/\//.test(source)) return fail("Source must be a web link (https://…).");
+
+  insertManualEvent({
+    date,
+    timeIst: time || null,
+    title,
+    category: category as Category,
+    affects,
+    importance: importance as Importance,
+    why: field(formData, "why") || null,
+    sourceUrl: source || null,
+  });
+  refresh();
+  return { ok: true, message: `Added "${title}".` };
+}
+
+export async function deleteEvent(id: number): Promise<FormState> {
+  deleteEventById(id);
+  refresh();
+  return { ok: true, message: "Event deleted." };
 }
