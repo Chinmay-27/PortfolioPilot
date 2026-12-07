@@ -1,0 +1,376 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { GenerateBriefButton } from "@/components/generate-brief-button";
+import { getBriefPage } from "@/lib/brief";
+import type { Brief } from "@/lib/brief/store";
+import { FLAT_BAND_PCT } from "@/lib/brief/store";
+import type { Mood } from "@/lib/brief/verdict";
+import { DASH, date as formatDate, pctPoints, signedMoney, splitSymbol, tone } from "@/lib/format";
+
+const MOOD: Record<Mood, { label: string; className: string }> = {
+  bullish: { label: "Bullish", className: "bg-emerald-600 text-white" },
+  mildly_bullish: { label: "Mildly bullish", className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" },
+  neutral: { label: "Neutral", className: "bg-zinc-200 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200" },
+  mildly_bearish: { label: "Mildly bearish", className: "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300" },
+  bearish: { label: "Bearish", className: "bg-rose-600 text-white" },
+};
+
+const OUTLOOK = { up: "▲", flat: "■", down: "▼" } as const;
+
+export default function BriefPage({ searchParams }: PageProps<"/brief">) {
+  return (
+    <Suspense fallback={<BriefSkeleton />}>
+      <BriefView searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["searchParams"] }) {
+  const { date } = await searchParams;
+  const requested = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
+  const { today, brief, history, scorecard } = await getBriefPage(requested);
+  const shownDate = requested ?? today;
+  const isToday = shownDate === today;
+
+  return (
+    <div className="grid gap-8 lg:grid-cols-[1fr_16rem]">
+      <div className="min-w-0 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Morning brief</h1>
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+              {formatDate(shownDate)}
+              {brief && ` · generated ${timeIst(brief.createdAt)}`}
+              {brief?.data.analysis.marketOpen && " · after market open"}
+            </p>
+          </div>
+          {isToday && <GenerateBriefButton label={brief ? "Regenerate" : "Generate today's brief"} />}
+        </div>
+
+        {brief ? (
+          <BriefBody brief={brief} />
+        ) : (
+          <div className="card px-6 py-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            {isToday
+              ? "No brief yet today. Generate one to see the market outlook and what it means for your holdings."
+              : "No brief was generated on this day."}
+          </div>
+        )}
+      </div>
+
+      <aside className="space-y-4">
+        <div className="card p-4">
+          <h2 className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Track record</h2>
+          {scorecard.graded > 0 ? (
+            <>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">
+                {Math.round(scorecard.hitRate! * 100)}%
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {scorecard.hits} of {scorecard.graded} direction calls right
+                {scorecard.rangeHitRate !== null &&
+                  ` · close inside range ${Math.round(scorecard.rangeHitRate * 100)}% of days`}
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Calls are graded after each close. A coin flip scores about 33–50%, so judge it after a few weeks.
+            </p>
+          )}
+        </div>
+
+        {history.length > 0 && (
+          <div className="card divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+            {history.map((b) => (
+              <Link
+                key={b.date}
+                href={b.date === today ? "/brief" : `/brief?date=${b.date}`}
+                className={`flex items-center justify-between gap-2 px-4 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 ${
+                  b.date === shownDate ? "font-semibold" : ""
+                }`}
+              >
+                <span className="tabular-nums">{formatDate(b.date)}</span>
+                <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  {b.verdict ? MOOD[b.verdict.mood].label : "No verdict"}
+                  <ResultMark brief={b} />
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function ResultMark({ brief }: { brief: Brief }) {
+  const o = brief.outcome;
+  if (!o) return <span title="Not graded yet">·</span>;
+  if (o.closed) return <span title="Market closed">–</span>;
+  if (o.moodHit === null) return null;
+  return o.moodHit ? (
+    <span className="text-emerald-600 dark:text-emerald-400" title="Direction right">✓</span>
+  ) : (
+    <span className="text-rose-600 dark:text-rose-400" title="Direction wrong">✗</span>
+  );
+}
+
+function BriefBody({ brief }: { brief: Brief }) {
+  const { analysis, readings, missing, headlines } = brief.data;
+  const v = brief.verdict;
+  const n = analysis.nifty;
+  const verdictBySymbol = new Map(v?.holdings.map((h) => [h.symbol, h]) ?? []);
+  const byId = new Map(headlines.map((h) => [h.id, h]));
+  const picked = v?.headlines.flatMap((p) => (byId.has(p.id) ? [{ ...byId.get(p.id)!, why: p.why }] : [])) ?? [];
+  const pickedIds = new Set(picked.map((h) => h.id));
+  const otherHoldingNews = headlines.filter((h) => h.symbols.length > 0 && !pickedIds.has(h.id)).slice(0, 5);
+
+  return (
+    <>
+      {brief.outcome && !brief.outcome.closed && (
+        <div className="card flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3 text-sm">
+          <span className="font-medium">How it went</span>
+          <span>
+            Nifty closed <span className={tone(brief.outcome.changePct)}>{pctPoints(brief.outcome.changePct)}</span> (
+            {brief.outcome.direction})
+          </span>
+          <span>Opened {pctPoints(brief.outcome.openGapPct)}</span>
+          {brief.outcome.moodHit !== null && (
+            <span className={brief.outcome.moodHit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+              {brief.outcome.moodHit ? "✓ Direction right" : "✗ Direction wrong"}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Verdict */}
+      <section className="card p-5">
+        {v ? (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={`rounded-full px-3 py-1 text-sm font-semibold ${MOOD[v.mood].className}`}>
+                {MOOD[v.mood].label}
+              </span>
+              <span className="text-sm text-zinc-500 dark:text-zinc-400">
+                {Math.round(v.confidence * 100)}% confidence
+              </span>
+            </div>
+            <p className="mt-3 text-lg font-medium leading-snug">{v.headline}</p>
+          </>
+        ) : (
+          <p className="text-sm text-amber-700 dark:text-amber-300">
+            The AI verdict wasn&apos;t available{brief.verdictError ? `: ${brief.verdictError}` : "."} The numbers below
+            are still current.
+          </p>
+        )}
+
+        <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-3">
+          <Metric
+            label={analysis.marketOpen ? "Nifty today" : "Expected open"}
+            value={
+              v && !analysis.marketOpen
+                ? `${pctPoints(v.expectedOpenPct.low)} to ${pctPoints(v.expectedOpenPct.high)}`
+                : pctPoints(n.gapPct)
+            }
+            sub={n.expectedOpen ? `≈ ${n.expectedOpen.toFixed(0)} (rules: ${pctPoints(n.gapPct)})` : undefined}
+          />
+          <Metric
+            label="Likely range today"
+            value={n.range ? `${n.range.low.toFixed(0)} – ${n.range.high.toFixed(0)}` : DASH}
+            sub={n.dailyMovePct ? `±${n.dailyMovePct.toFixed(2)}% from India VIX` : undefined}
+          />
+          <Metric
+            label="India VIX"
+            value={n.vix?.toFixed(2) ?? DASH}
+            sub={n.vixRegime ? `${n.vixRegime[0].toUpperCase()}${n.vixRegime.slice(1)} market` : undefined}
+          />
+        </dl>
+
+        {v && (
+          <div className="mt-5 grid gap-4 border-t border-zinc-100 pt-4 text-sm sm:grid-cols-2 dark:border-zinc-800">
+            <div>
+              <h3 className="label">Why</h3>
+              <ul className="list-disc space-y-1 pl-4">
+                {v.drivers.map((d) => <li key={d}>{d}</li>)}
+              </ul>
+            </div>
+            <div>
+              <h3 className="label">What would change this</h3>
+              <p>{v.watch}</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Action */}
+      {v && (
+        <section
+          className={`rounded-xl border p-4 text-sm ${
+            v.action.needed
+              ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+              : "border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100"
+          }`}
+        >
+          <p className="font-semibold">{v.action.needed ? "Worth a look" : "No action needed"}</p>
+          <p className="mt-1">{v.action.text}</p>
+          {v.worthKnowing.length > 0 && (
+            <ul className="mt-2 list-disc space-y-1 pl-4 opacity-90">
+              {v.worthKnowing.map((w) => <li key={w}>{w}</li>)}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* Portfolio impact */}
+      {analysis.portfolio.holdings.length > 0 && (
+        <section>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">Your portfolio today</h2>
+            <span className={`text-sm tabular-nums ${tone(analysis.portfolio.estRs)}`}>
+              {analysis.marketOpen ? "So far" : "Estimated"}: {signedMoney(analysis.portfolio.estRs)} (
+              {pctPoints(analysis.portfolio.estPct)})
+            </span>
+          </div>
+          <div className="card overflow-x-auto">
+            <table className="w-full text-sm tabular-nums">
+              <thead className="border-b border-zinc-200 text-right dark:border-zinc-800">
+                <tr>
+                  <th className="th text-left">Holding</th>
+                  <th className="th">Weight</th>
+                  <th className="th">Exp. move</th>
+                  <th className="th">≈ ₹</th>
+                  <th className="th">vs avg cost</th>
+                  <th className="th text-left">Outlook</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {analysis.portfolio.holdings.map((h) => {
+                  const call = verdictBySymbol.get(h.symbol);
+                  return (
+                    <tr key={h.symbol} className="align-top">
+                      <td className="td text-left">
+                        <div className="font-medium">{splitSymbol(h.symbol).ticker}</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">{h.driverLabel}</div>
+                      </td>
+                      <td className="td text-right">{(h.weight * 100).toFixed(1)}%</td>
+                      <td className={`td text-right ${tone(h.estPct)}`}>{pctPoints(h.estPct)}</td>
+                      <td className={`td text-right ${tone(h.estRs)}`}>{signedMoney(h.estRs)}</td>
+                      <td className={`td text-right ${tone(h.vsAvgCostPct)}`}>{pctPoints(h.vsAvgCostPct, 1)}</td>
+                      <td className="td max-w-80 text-left whitespace-normal">
+                        {call ? (
+                          <>
+                            <span className={tone(call.outlook === "up" ? 1 : call.outlook === "down" ? -1 : 0)}>
+                              {OUTLOOK[call.outlook]}
+                            </span>{" "}
+                            <span className="text-zinc-600 dark:text-zinc-300">{call.note}</span>
+                          </>
+                        ) : (
+                          DASH
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Headlines */}
+      {(picked.length > 0 || otherHoldingNews.length > 0 || !v) && (
+        <section>
+          <h2 className="mb-3 text-sm font-semibold text-zinc-500 dark:text-zinc-400">Headlines</h2>
+          <div className="card divide-y divide-zinc-100 dark:divide-zinc-800">
+            {(v ? [...picked, ...otherHoldingNews] : headlines.slice(0, 10)).map((h) => (
+              <a key={h.id} href={h.link} target="_blank" rel="noreferrer" className="block px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                <div className="text-sm font-medium">{h.title}</div>
+                <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                  {h.source} · {timeIst(h.publishedAt)}
+                  {h.symbols.length > 0 && ` · ${h.symbols.map((s) => splitSymbol(s).ticker).join(", ")}`}
+                </div>
+                {"why" in h && <div className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{h.why as string}</div>}
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Big picture */}
+      <section className="card p-5 text-sm">
+        <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">Bigger picture</h2>
+        {v && <p className="mt-2">{v.bigPicture}</p>}
+        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Metric label="Nifty vs 200-day avg" value={n.aboveDma200 === null ? DASH : n.aboveDma200 ? "Above" : "Below"} sub={n.dma200 ? n.dma200.toFixed(0) : undefined} />
+          <Metric label="From 52-week high" value={pctPoints(n.from52wHighPct, 1)} />
+          <Metric label="Nifty, 1 month" value={pctPoints(n.monthReturnPct, 1)} />
+          <Metric
+            label="Gold / silver in ₹, 1 month"
+            value={`${pctPoints(analysis.commodities.goldInrMonthPct, 1)} / ${pctPoints(analysis.commodities.silverInrMonthPct, 1)}`}
+          />
+        </dl>
+      </section>
+
+      {/* Raw readings */}
+      <section>
+        <h2 className="mb-3 text-sm font-semibold text-zinc-500 dark:text-zinc-400">Global cues</h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {["India", "US", "Asia", "Macro"].map((group) => (
+            <div key={group} className="card p-4">
+              <h3 className="label">{group}</h3>
+              <ul className="space-y-1.5 text-sm tabular-nums">
+                {readings
+                  .filter((r) => r.group === group)
+                  .map((r) => (
+                    <li key={r.key} className="flex justify-between gap-2" title={`Last trade ${r.tradeDate}`}>
+                      <span className="truncate text-zinc-600 dark:text-zinc-300">{r.label}</span>
+                      <span className={tone(r.changePct)}>{pctPoints(r.changePct)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Gap estimate = {analysis.globalCue.beta} × average of US futures ({pctPoints(analysis.globalCue.usFuturesPct)}) and Asia
+          today ({pctPoints(analysis.globalCue.asiaAvgPct)}{analysis.globalCue.asiaMarkets.length ? `: ${analysis.globalCue.asiaMarkets.join(", ")}` : ""}).
+          Range is ±1 day of India VIX (about 2 days in 3 close inside it). &quot;Up&quot;/&quot;down&quot; days mean Nifty
+          closed more than {FLAT_BAND_PCT}% from the previous close.
+          {missing.length > 0 && ` Unavailable: ${missing.join(", ")}.`}
+          {brief.data.costUsd !== null &&
+            ` Claude Code usage for this brief: $${brief.data.costUsd.toFixed(3)} notional (counts toward your plan, not billed).`}
+        </p>
+      </section>
+    </>
+  );
+}
+
+function Metric({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-zinc-500 dark:text-zinc-400">{label}</dt>
+      <dd className="mt-0.5 font-semibold tabular-nums">{value}</dd>
+      {sub && <dd className="text-xs text-zinc-500 dark:text-zinc-400">{sub}</dd>}
+    </div>
+  );
+}
+
+function timeIst(ms: number) {
+  return new Date(ms).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function BriefSkeleton() {
+  return (
+    <div className="animate-pulse space-y-6">
+      <div className="h-10 w-64 rounded bg-zinc-200 dark:bg-zinc-800" />
+      <div className="card h-56" />
+      <div className="card h-40" />
+    </div>
+  );
+}
