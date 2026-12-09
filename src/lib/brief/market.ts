@@ -30,6 +30,8 @@ export type Reading = {
   price: number;
   prevClose: number;
   changePct: number;
+  /** Open of the latest session, if Yahoo has it. */
+  open: number | null;
   /** Epoch ms of the last trade. */
   asOf: number;
   /** IST calendar date of the last trade. */
@@ -62,9 +64,9 @@ export function istDate(ms: number) {
   return new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
-async function fetchChart(symbol: string, range: string): Promise<ChartResult | null> {
+async function fetchChart(symbol: string, range: string, interval = "1d"): Promise<ChartResult | null> {
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=1d`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`;
     const res = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0" },
       signal: AbortSignal.timeout(10_000),
@@ -112,6 +114,21 @@ export async function fetchHistory(symbol: string, range: string) {
   return chart ? toBars(chart) : null;
 }
 
+export type Tick = { t: number; close: number };
+
+/** Intraday closes (epoch ms), for measuring moves between specific times of day. */
+export async function fetchIntraday(symbol: string, range = "5d", interval = "15m"): Promise<Tick[] | null> {
+  const chart = await fetchChart(symbol, range, interval);
+  if (!chart?.timestamp) return null;
+  const closes = chart.indicators.quote[0].close;
+  return chart.timestamp.flatMap((t, i) => (closes[i] == null ? [] : [{ t: t * 1000, close: closes[i]! }]));
+}
+
+/** The last price at or before a moment. */
+export function priceAt(ticks: Tick[], ms: number) {
+  return ticks.findLast((p) => p.t <= ms)?.close ?? null;
+}
+
 export async function collectMarket(): Promise<MarketData> {
   const data: MarketData = { readings: {}, history: {}, missing: [] };
 
@@ -135,6 +152,7 @@ export async function collectMarket(): Promise<MarketData> {
         price: m.regularMarketPrice,
         prevClose: m.chartPreviousClose,
         changePct: (m.regularMarketPrice / m.chartPreviousClose - 1) * 100,
+        open: quote.indicators.quote[0]?.open.findLast((o) => o !== null) ?? null,
         asOf,
         tradeDate: istDate(asOf),
         fiftyTwoWeekHigh: m.fiftyTwoWeekHigh ?? null,

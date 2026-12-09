@@ -10,6 +10,7 @@ import { HORIZON_DAYS, signalLabel, type HoldingSignal } from "@/lib/signals";
 import { SignalBadge } from "@/components/signal-badge";
 import { EventList } from "@/components/event-list";
 import { DASH, date as formatDate, pctPoints, signedMoney, splitSymbol, tone } from "@/lib/format";
+import { GROWW_APPROVE_URL } from "@/lib/groww";
 
 const MOOD: Record<Mood, { label: string; className: string }> = {
   bullish: { label: "Bullish", className: "bg-emerald-600 text-white" },
@@ -87,6 +88,9 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
               Calls are graded after each close. A coin flip scores about 33–50%, so judge it after a few weeks.
             </p>
           )}
+          <Link href="/brief/track" className="mt-2 inline-block text-xs text-zinc-500 underline dark:text-zinc-400">
+            Full track record
+          </Link>
         </div>
 
         {history.length > 0 && (
@@ -134,6 +138,9 @@ function BriefBody({ brief }: { brief: Brief }) {
   const picked = v?.headlines.flatMap((p) => (byId.has(p.id) ? [{ ...byId.get(p.id)!, why: p.why }] : [])) ?? [];
   const pickedIds = new Set(picked.map((h) => h.id));
   const otherHoldingNews = headlines.filter((h) => h.symbols.length > 0 && !pickedIds.has(h.id)).slice(0, 5);
+  const gradedHoldings = brief.outcome && !brief.outcome.closed ? brief.outcome.holdings : undefined;
+  const graded = Boolean(gradedHoldings?.length);
+  const gradedBySymbol = new Map(gradedHoldings?.map((h) => [h.symbol, h]) ?? []);
 
   return (
     <>
@@ -150,8 +157,16 @@ function BriefBody({ brief }: { brief: Brief }) {
               {brief.outcome.moodHit ? "✓ Direction right" : "✗ Direction wrong"}
             </span>
           )}
+          {brief.outcome.portfolio && (
+            <span>
+              Portfolio <span className={tone(brief.outcome.portfolio.actualPct)}>{pctPoints(brief.outcome.portfolio.actualPct)}</span>{" "}
+              <span className="text-zinc-500 dark:text-zinc-400">(estimated {pctPoints(brief.outcome.portfolio.estPct)})</span>
+            </span>
+          )}
         </div>
       )}
+
+      <HoldingsFreshness brief={brief} />
 
       {/* Verdict */}
       <section className="card p-5">
@@ -182,7 +197,11 @@ function BriefBody({ brief }: { brief: Brief }) {
                 ? `${pctPoints(v.expectedOpenPct.low)} to ${pctPoints(v.expectedOpenPct.high)}`
                 : pctPoints(n.gapPct)
             }
-            sub={n.expectedOpen ? `≈ ${n.expectedOpen.toFixed(0)} (rules: ${pctPoints(n.gapPct)})` : undefined}
+            sub={
+              n.expectedOpen
+                ? `≈ ${n.expectedOpen.toFixed(0)} (${n.gapSource === "gift" || n.gapSource === "gift-direction" ? "GIFT Nifty" : "rules"}: ${pctPoints(n.gapPct)})`
+                : undefined
+            }
           />
           <Metric
             label="Likely range today"
@@ -261,6 +280,7 @@ function BriefBody({ brief }: { brief: Brief }) {
                   <th className="th text-left">Holding</th>
                   <th className="th">Weight</th>
                   <th className="th">Exp. move</th>
+                  {graded && <th className="th">Actual</th>}
                   <th className="th">≈ ₹</th>
                   <th className="th">vs avg cost</th>
                   <th className="th text-left">Signal · {HORIZON_DAYS}d</th>
@@ -270,6 +290,7 @@ function BriefBody({ brief }: { brief: Brief }) {
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {analysis.portfolio.holdings.map((h) => {
                   const call = verdictBySymbol.get(h.symbol);
+                  const result = gradedBySymbol.get(h.symbol);
                   return (
                     <tr key={h.symbol} className="align-top">
                       <td className="td text-left">
@@ -277,7 +298,24 @@ function BriefBody({ brief }: { brief: Brief }) {
                         <div className="text-xs text-zinc-500 dark:text-zinc-400">{h.driverLabel}</div>
                       </td>
                       <td className="td text-right">{(h.weight * 100).toFixed(1)}%</td>
-                      <td className={`td text-right ${tone(h.estPct)}`}>{pctPoints(h.estPct)}</td>
+                      <td className={`td text-right ${tone(h.estPct)}`}>
+                        {pctPoints(h.estPct)}
+                        {h.estRange && (
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400" title="Typical range once its own news is allowed for (1 standard deviation)">
+                            {h.estRange.low.toFixed(1)} to {h.estRange.high.toFixed(1)}%
+                          </div>
+                        )}
+                      </td>
+                      {graded && (
+                        <td className={`td text-right ${tone(result?.actualPct)}`}>
+                          {pctPoints(result?.actualPct)}
+                          {result?.outlookHit != null && (
+                            <span className={`ml-1 ${result.outlookHit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                              {result.outlookHit ? "✓" : "✗"}
+                            </span>
+                          )}
+                        </td>
+                      )}
                       <td className={`td text-right ${tone(h.estRs)}`}>{signedMoney(h.estRs)}</td>
                       <td className={`td text-right ${tone(h.vsAvgCostPct)}`}>{pctPoints(h.vsAvgCostPct, 1)}</td>
                       <td className="td text-left whitespace-normal">
@@ -359,10 +397,8 @@ function BriefBody({ brief }: { brief: Brief }) {
           ))}
         </div>
         <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-          Gap estimate = {analysis.globalCue.beta} × average of US futures ({pctPoints(analysis.globalCue.usFuturesPct)}) and Asia
-          today ({pctPoints(analysis.globalCue.asiaAvgPct)}{analysis.globalCue.asiaMarkets.length ? `: ${analysis.globalCue.asiaMarkets.join(", ")}` : ""}).
-          Range is ±1 day of India VIX (about 2 days in 3 close inside it). &quot;Up&quot;/&quot;down&quot; days mean Nifty
-          closed more than {FLAT_BAND_PCT}% from the previous close.
+          <GapExplainer analysis={analysis} /> Range is ±1 day of India VIX (about 2 days in 3 close inside it).
+          &quot;Up&quot;/&quot;down&quot; days mean Nifty closed more than {FLAT_BAND_PCT}% from the previous close.
           {missing.length > 0 && ` Unavailable: ${missing.join(", ")}.`}
           {brief.data.costUsd !== null &&
             ` Claude Code usage for this brief: $${brief.data.costUsd.toFixed(3)} notional (counts toward your plan, not billed).`}
@@ -389,6 +425,52 @@ function BriefSignal({ rules, call }: { rules?: HoldingSignal; call?: Verdict["h
         </div>
       )}
     </div>
+  );
+}
+
+/** How today's gap estimate was made, with the alternatives the track record compares. */
+function GapExplainer({ analysis }: { analysis: Brief["data"]["analysis"] }) {
+  const n = analysis.nifty;
+  const g = analysis.globalCue;
+  // Briefs made before the estimators were split only had the 0.5 rule.
+  if (!n.gapSource) {
+    return (
+      <>
+        Gap estimate = {g.beta} × average of US futures ({pctPoints(g.usFuturesPct)}) and Asia today (
+        {pctPoints(g.asiaAvgPct)}).
+      </>
+    );
+  }
+  const model = g.gapModel;
+  return (
+    <>
+      Gap estimate: {n.gapSourceLabel}
+      {analysis.gift && <> (&ldquo;{analysis.gift.text}&rdquo;)</>}. Alternatives: fitted{" "}
+      {pctPoints(n.gapEstimates.fitted)}
+      {model.fitted && ` (factor ${model.factor} on the last US session ${pctPoints(g.usSessionPct)} and Asia's opening gap ${pctPoints(g.asiaOpenGapPct)}; fitted on ${model.days} days, typical miss ${model.maePct?.toFixed(2)} points vs ${model.zeroMaePct?.toFixed(2)} for always guessing flat)`}
+      , old rule {pctPoints(n.gapEstimates.rule)}.
+    </>
+  );
+}
+
+/** Warns when the holdings behind the brief may be out of date. */
+function HoldingsFreshness({ brief }: { brief: Brief }) {
+  const { holdingsAsOf, holdingsError } = brief.data;
+  if (holdingsAsOf === undefined) return null;
+  // A sync from before the previous session closed (15:30 IST) may miss that day's trades.
+  const previousClose = Date.parse(`${brief.date}T15:30:00+05:30`) - 24 * 3_600_000;
+  const stale = holdingsAsOf === null || holdingsAsOf < previousClose;
+  if (!stale && !holdingsError) return null;
+  return (
+    <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+      Holdings {holdingsAsOf ? `last synced from Groww ${timeIst(holdingsAsOf)}` : "were never synced from Groww"}
+      {holdingsError ? `, and today's sync failed (${holdingsError})` : ""}. If you traded since then, this brief
+      used old holdings.{" "}
+      <a href={GROWW_APPROVE_URL} target="_blank" rel="noreferrer" className="underline">
+        Approve today&apos;s API access
+      </a>
+      , then regenerate.
+    </p>
   );
 }
 

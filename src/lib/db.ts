@@ -128,6 +128,19 @@ const SCHEMA = `
     verdict_error TEXT,
     outcome       TEXT                        -- JSON: how the day actually went, once it has closed
   );
+
+  -- Models fitted on market history (gap factor, metal ETF sensitivity), refitted periodically.
+  CREATE TABLE IF NOT EXISTS model_cache (
+    key           TEXT PRIMARY KEY,
+    computed_date TEXT NOT NULL,              -- YYYY-MM-DD (IST)
+    data          TEXT NOT NULL               -- JSON
+  );
+
+  -- Target allocation per asset bucket, in percent of the portfolio.
+  CREATE TABLE IF NOT EXISTS targets (
+    bucket TEXT PRIMARY KEY,
+    pct    REAL NOT NULL CHECK (pct >= 0 AND pct <= 100)
+  );
 `;
 
 function open() {

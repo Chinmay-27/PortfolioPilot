@@ -1,3 +1,5 @@
+import type { GapModel, MetalModels, OvernightMoves } from "./calibration";
+import type { GiftNifty } from "./gift";
 import type { Bar, MarketData, Reading } from "./market";
 
 /**
@@ -5,8 +7,8 @@ import type { Bar, MarketData, Reading } from "./market";
  * has to invent figures, and they still work when the AI step is unavailable.
  */
 
-/** How much of the global overnight move Nifty typically carries into its open. Rough heuristic. */
-const GLOBAL_CUE_BETA = 0.5;
+/** The original rule of thumb, still computed so the track record can compare it with the fitted one. */
+const OLD_RULE_FACTOR = 0.5;
 
 export type Driver = "gold" | "silver" | "index" | "stock";
 
@@ -28,6 +30,27 @@ export type HoldingInput = {
   dayChangePct: number | null;
   /** Measured sensitivity to Nifty over the last 3 years, if known. */
   niftyBeta?: number | null;
+  /** Typical daily move its market drivers don't explain (1 standard deviation, %). */
+  residualVolPct?: number | null;
+  /** Mentioned in today's headlines, so it may move on its own news. */
+  inNews?: boolean;
+};
+
+export type AnalysisContext = {
+  gapModel: GapModel;
+  metals: MetalModels;
+  overnight: OvernightMoves | null;
+  gift: GiftNifty | null;
+};
+
+export type GapSource = "actual" | "gift" | "gift-direction" | "fitted" | "rule";
+
+const GAP_SOURCE_LABEL: Record<GapSource, string> = {
+  actual: "Nifty's actual move today",
+  gift: "GIFT Nifty, as reported in pre-market news",
+  "gift-direction": "Overseas cues pointed the other way from GIFT Nifty, so the estimate is set to flat",
+  fitted: "Fitted factor × average of the last US session and Asia's opening gap",
+  rule: "0.5 × average of US futures and Asia today (fallback rule)",
 };
 
 const DRIVER_LABEL: Record<Driver, string> = {
@@ -68,7 +91,9 @@ function vixRegime(vix: number) {
   return "fearful";
 }
 
-export function analyse(market: MarketData, holdings: HoldingInput[], today: string) {
+const clampGap = (x: number) => Math.max(-3, Math.min(3, x));
+
+export function analyse(market: MarketData, holdings: HoldingInput[], today: string, ctx: AnalysisContext) {
   const r = market.readings;
   const nifty = r.nifty;
 
@@ -77,14 +102,34 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
 
   const asiaToday = [r.nikkei, r.hangSeng, r.kospi].filter((x): x is Reading => x?.tradeDate === today);
   const asiaAvgPct = average(asiaToday.map((x) => x.changePct));
+  const asiaOpenGapPct = average(asiaToday.flatMap((x) => (x.open !== null ? [pct(x.open, x.prevClose)] : [])));
   const usFuturesPct = r.spFut?.changePct ?? null;
+  // The US cash session counts only if it finished after Nifty's last close.
+  const usSessionPct = r.sp500 && nifty && r.sp500.asOf > nifty.asOf ? r.sp500.changePct : null;
   const globalCuePct = average([usFuturesPct, asiaAvgPct].filter((x): x is number => x !== null));
+  const fittedCuePct = average([usSessionPct, asiaOpenGapPct].filter((x): x is number => x !== null));
 
-  const gapPct = marketOpen
-    ? nifty.changePct
-    : globalCuePct !== null
-      ? Math.max(-3, Math.min(3, GLOBAL_CUE_BETA * globalCuePct))
-      : null;
+  // Every estimator is kept so the track record can show which one actually works.
+  const estimates = {
+    rule: globalCuePct !== null ? clampGap(OLD_RULE_FACTOR * globalCuePct) : null,
+    fitted: fittedCuePct !== null ? clampGap(ctx.gapModel.factor * fittedCuePct) : null,
+    gift: ctx.gift?.changePct ?? null,
+  };
+
+  let gapSource: GapSource = marketOpen ? "actual" : estimates.gift !== null ? "gift" : estimates.fitted !== null ? "fitted" : "rule";
+  let gapPct = marketOpen ? nifty.changePct : (estimates.gift ?? estimates.fitted ?? estimates.rule);
+  // A GIFT Nifty direction without a number still overrules overseas cues that point the other way.
+  const giftDirection = ctx.gift?.direction;
+  if (!marketOpen && estimates.gift === null && giftDirection && gapPct !== null) {
+    const disagrees =
+      (giftDirection === "up" && gapPct < 0) ||
+      (giftDirection === "down" && gapPct > 0) ||
+      (giftDirection === "flat" && Math.abs(gapPct) > 0.25);
+    if (disagrees) {
+      gapPct = 0;
+      gapSource = "gift-direction";
+    }
+  }
 
   const lastClose = nifty ? (marketOpen ? nifty.prevClose : nifty.price) : null;
   const expectedOpen = lastClose !== null && gapPct !== null ? lastClose * (1 + gapPct / 100) : null;
@@ -100,20 +145,27 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
   const dma200 = movingAverage(niftyBars, 200);
   const niftyLevel = nifty?.price ?? null;
 
-  const goldInrPct = inRupees(r.gold, r.usdInr);
-  const silverInrPct = inRupees(r.silver, r.usdInr);
+  // Metal ETFs last priced at the Indian close, so measure the metal from then where possible.
+  const sinceIndianClose = !marketOpen && ctx.overnight !== null;
+  const goldInrPct = (sinceIndianClose ? ctx.overnight!.goldInrPct : null) ?? inRupees(r.gold, r.usdInr);
+  const silverInrPct = (sinceIndianClose ? ctx.overnight!.silverInrPct : null) ?? inRupees(r.silver, r.usdInr);
   const usdInrMonth = monthReturn(market.history.usdInr);
   const goldUsdMonth = monthReturn(market.history.gold);
   const silverUsdMonth = monthReturn(market.history.silver);
   const combine = (a: number | null, b: number | null) =>
     a !== null && b !== null ? ((1 + a / 100) * (1 + b / 100) - 1) * 100 : null;
 
+  // ETFs follow only part of the overnight metal move; the share is fitted on recent history.
+  const scaled = (move: number | null, beta: number) => (move === null ? null : move * beta);
   const driverPct: Record<Driver, number | null> = {
-    gold: goldInrPct,
-    silver: silverInrPct,
+    gold: scaled(goldInrPct, ctx.metals.gold.beta),
+    silver: scaled(silverInrPct, ctx.metals.silver.beta),
     index: gapPct,
     stock: gapPct,
   };
+  const metalLabel = (metal: "Gold" | "Silver", model: MetalModels["gold"]) =>
+    `${metal} in ₹ since ${sinceIndianClose ? "the last Indian close" : "overnight"}` +
+    (model.fitted ? ` × ${model.beta.toFixed(2)} (how much the ETF has followed it)` : "");
 
   const impacts = holdings.map((h) => {
     const driver = classifyHolding(h.symbol, h.name);
@@ -122,18 +174,27 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
     const beta = driver === "stock" && h.niftyBeta != null ? h.niftyBeta : null;
     const estimate = beta !== null && gapPct !== null ? gapPct * beta : driverPct[driver];
     const estPct = marketOpen && h.dayChangePct !== null ? h.dayChangePct * 100 : estimate;
+    // A stock's own news can swamp the market move, so show how far it typically strays.
+    const spread = !marketOpen && driver === "stock" && h.residualVolPct ? h.residualVolPct : null;
+    const baseLabel = marketOpen
+      ? "Actual move today"
+      : beta !== null
+        ? `Nifty open × ${beta.toFixed(2)} (its measured sensitivity)`
+        : driver === "gold"
+          ? metalLabel("Gold", ctx.metals.gold)
+          : driver === "silver"
+            ? metalLabel("Silver", ctx.metals.silver)
+            : DRIVER_LABEL[driver];
     return {
       symbol: h.symbol,
       name: h.name,
       weight: h.weight,
       value: h.value,
       driver,
-      driverLabel: marketOpen
-        ? "Actual move today"
-        : beta !== null
-          ? `Nifty open × ${beta.toFixed(2)} (its measured sensitivity)`
-          : DRIVER_LABEL[driver],
+      driverLabel: h.inNews && !marketOpen ? `${baseLabel} · in today's news, may move on its own` : baseLabel,
+      inNews: Boolean(h.inNews),
       estPct,
+      estRange: spread !== null && estPct !== null ? { low: estPct - spread, high: estPct + spread } : null,
       estRs: h.value !== null && estPct !== null ? (h.value * estPct) / 100 : null,
       vsAvgCostPct: h.price !== null && h.avgCost > 0 ? pct(h.price, h.avgCost) : null,
     };
@@ -148,6 +209,9 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
     nifty: {
       lastClose,
       gapPct,
+      gapSource,
+      gapSourceLabel: GAP_SOURCE_LABEL[gapSource],
+      gapEstimates: estimates,
       expectedOpen,
       dailyMovePct,
       range,
@@ -163,14 +227,21 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
     },
     globalCue: {
       usFuturesPct,
+      usSessionPct,
       asiaAvgPct,
+      asiaOpenGapPct,
       asiaMarkets: asiaToday.map((x) => x.label),
       combinedPct: globalCuePct,
-      beta: GLOBAL_CUE_BETA,
+      beta: OLD_RULE_FACTOR,
+      gapModel: ctx.gapModel,
     },
+    gift: ctx.gift,
     commodities: {
       goldInrPct,
       silverInrPct,
+      measuredSinceIndianClose: sinceIndianClose,
+      goldEtfBeta: ctx.metals.gold.fitted ? ctx.metals.gold.beta : null,
+      silverEtfBeta: ctx.metals.silver.fitted ? ctx.metals.silver.beta : null,
       goldInrMonthPct: combine(goldUsdMonth, usdInrMonth),
       silverInrMonthPct: combine(silverUsdMonth, usdInrMonth),
     },

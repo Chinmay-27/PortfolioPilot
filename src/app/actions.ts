@@ -7,10 +7,12 @@ import {
   BROAD_TARGETS, CATEGORIES, deleteEventById, insertManualEvent, readRefreshState, refreshEvents,
   type Category, type Importance,
 } from "@/lib/events";
+import { BUCKETS, writeTargets, type BucketKey } from "@/lib/allocation";
 import { createBrief } from "@/lib/brief";
-import { syncGroww } from "@/lib/groww";
+import { readBrokerHoldings, syncGroww } from "@/lib/groww";
+import { nameKey, parseTrades } from "@/lib/import";
 import { buildPositions, OversellError, type Transaction } from "@/lib/portfolio";
-import { getQuotes, lookupSymbol } from "@/lib/quotes";
+import { getCachedQuotes, getQuotes, lookupSymbol } from "@/lib/quotes";
 
 export type FormState = {
   ok: boolean;
@@ -202,4 +204,103 @@ export async function deleteEvent(id: number): Promise<FormState> {
   deleteEventById(id);
   refresh();
   return { ok: true, message: "Event deleted." };
+}
+
+/** Largest file accepted for import; a decade of trades is far smaller. */
+const MAX_IMPORT_BYTES = 5_000_000;
+
+export async function importTransactions(_prev: FormState, formData: FormData): Promise<FormState> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, message: "Choose a CSV file to import." };
+  if (/\.(xlsx?|ods)$/i.test(file.name)) {
+    return {
+      ok: false,
+      message: "That's a spreadsheet file. Open it in Excel, Numbers or Google Sheets and export it as CSV, then import the CSV.",
+    };
+  }
+  if (file.size > MAX_IMPORT_BYTES) return { ok: false, message: "That file is over 5 MB. Export only your trades as CSV." };
+
+  const { trades, problems } = parseTrades(await file.text());
+  if (trades.length === 0) return { ok: false, message: problems[0] ?? "No trades found in that file." };
+
+  // Match each stock in the file to a Yahoo symbol: by ISIN, then ticker, then company name.
+  const broker = readBrokerHoldings();
+  const byIsin = new Map(broker.flatMap((b) => (b.isin ? [[b.isin.toUpperCase(), b.symbol] as const] : [])));
+  const byName = new Map<string, string>();
+  for (const [symbol, q] of getCachedQuotes()) if (q.name) byName.set(nameKey(q.name), symbol);
+  for (const b of broker) byName.set(nameKey(b.tradingSymbol), b.symbol);
+
+  const resolved = new Map<string, string | null>();
+  for (const t of trades) {
+    const key = `${t.isin ?? ""}|${t.rawSymbol}|${t.exchange ?? ""}`;
+    if (resolved.has(key)) continue;
+    let symbol = (t.isin && byIsin.get(t.isin.toUpperCase())) || byName.get(nameKey(t.rawSymbol)) || null;
+    if (!symbol && /^[A-Za-z0-9&-]+(\.(NS|BO))?$/.test(t.rawSymbol)) {
+      const candidate = toYahooSymbol(t.rawSymbol, /bse/i.test(t.exchange ?? "") ? "BSE" : "NSE");
+      symbol = (await lookupSymbol(candidate)) ? candidate : null;
+    }
+    resolved.set(key, symbol);
+  }
+
+  const existing = readTransactions();
+  const seen = new Set(existing.map((t) => `${t.symbol}|${t.type}|${t.tradeDate}|${t.quantity}|${t.price.toFixed(2)}`));
+  const fresh: Transaction[] = [];
+  let duplicates = 0;
+  for (const t of trades) {
+    const symbol = resolved.get(`${t.isin ?? ""}|${t.rawSymbol}|${t.exchange ?? ""}`);
+    if (!symbol) {
+      problems.push(`Row ${t.row}: couldn't match "${t.rawSymbol}" to an NSE/BSE stock.`);
+      continue;
+    }
+    const key = `${symbol}|${t.type}|${t.tradeDate}|${t.quantity}|${t.price.toFixed(2)}`;
+    if (seen.has(key)) {
+      duplicates++;
+      continue;
+    }
+    seen.add(key);
+    fresh.push({ id: Number.MAX_SAFE_INTEGER - fresh.length, symbol, type: t.type, tradeDate: t.tradeDate, quantity: t.quantity, price: t.price, fees: t.fees, notes: "Imported" });
+  }
+
+  const oversell = checkNoOversell([...existing, ...fresh]);
+  if (oversell) {
+    return {
+      ok: false,
+      message: `Nothing imported. ${oversell} The file probably doesn't go back far enough; export your full history.`,
+    };
+  }
+
+  const insert = db.prepare(
+    `INSERT INTO transactions (symbol, type, trade_date, quantity, price, fees, notes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  db.exec("BEGIN");
+  try {
+    for (const t of fresh) insert.run(t.symbol, t.type, t.tradeDate, t.quantity, t.price, t.fees, t.notes);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+
+  refresh();
+  const parts = [`Imported ${fresh.length} ${fresh.length === 1 ? "trade" : "trades"}.`];
+  if (duplicates) parts.push(`Skipped ${duplicates} already recorded.`);
+  if (problems.length) parts.push(`Skipped ${problems.length} unreadable: ${problems.slice(0, 3).join(" ")}${problems.length > 3 ? " …" : ""}`);
+  return { ok: fresh.length > 0 || duplicates > 0, message: parts.join(" ") };
+}
+
+export async function saveTargets(_prev: FormState, formData: FormData): Promise<FormState> {
+  const values = formValues(formData);
+  const targets = {} as Record<BucketKey, number>;
+  for (const b of BUCKETS) {
+    const pct = Number(field(formData, b.key) || 0);
+    if (!(pct >= 0 && pct <= 100)) return { ok: false, message: `${b.label} must be between 0 and 100.`, values };
+    targets[b.key] = pct;
+  }
+  const total = BUCKETS.reduce((s, b) => s + targets[b.key], 0);
+  if (Math.abs(total - 100) > 0.01) {
+    return { ok: false, message: `Targets add up to ${total}%. Make them add up to 100%.`, values };
+  }
+  writeTargets(targets);
+  refresh();
+  return { ok: true, message: "Targets saved." };
 }

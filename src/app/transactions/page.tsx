@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { deleteTransaction } from "@/app/actions";
 import { DeleteButton } from "@/components/delete-button";
+import { ImportForm } from "@/components/import-form";
 import { TransactionForm } from "@/components/transaction-form";
 import { getKnownSymbols, getTransactions, todayIso } from "@/lib/data";
 import { date, money, quantity, splitSymbol } from "@/lib/format";
@@ -18,6 +19,7 @@ export default function TransactionsPage() {
       <Suspense fallback={<div className="card h-56 animate-pulse" />}>
         <Form />
       </Suspense>
+      <ImportForm />
       <Suspense fallback={<div className="card h-64 animate-pulse" />}>
         <TransactionList />
       </Suspense>

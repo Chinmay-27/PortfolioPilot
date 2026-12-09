@@ -112,6 +112,13 @@ Rules:
   company-specific news on a holding, a large move (more than ~4%) in a holding, or a major scheduled event.
   Otherwise say plainly that no action is needed. Never suggest intraday trades.
 - Gold and silver ETFs track the metal price in rupees, so the rupee matters as much as the dollar price.
+  Their expected moves are measured from the last Indian close and scaled by how much the ETF has followed
+  the metal historically; metals often reverse during Indian hours, so keep metal calls modest.
+- giftNifty is GIFT Nifty's overnight move as reported in pre-market news. It is the best guide to the open:
+  when present, centre expectedOpenPct on it rather than on overseas cues. The computed gap already uses it.
+- Overseas cues explain little of Nifty's open: gapModel shows the fitted factor and its typical miss.
+  Keep expectedOpenPct about as wide as that typical miss, and lean to neutral when cues are small.
+- A holding marked inNews may move on its own news regardless of the market; say so in its note.
 - For holdings, give one entry per portfolio symbol, using the symbol exactly as given.
 - Each holding has a rulesSignal (BUY_MORE / HOLD / SELL over the next ${HORIZON_DAYS} trading days), already
   checked against its own price history. Repeat it as signal, unless something specific in today's data or
@@ -150,6 +157,11 @@ function buildPrompt(
       nifty: {
         lastClose: round(analysis.nifty.lastClose),
         estimatedGapPct: round(analysis.nifty.gapPct),
+        gapEstimateBasis: analysis.nifty.gapSourceLabel,
+        otherGapEstimates: {
+          fittedFromOverseasCues: round(analysis.nifty.gapEstimates.fitted),
+          oldRule: round(analysis.nifty.gapEstimates.rule),
+        },
         expectedOpen: round(analysis.nifty.expectedOpen),
         vixImpliedDailyMovePct: round(analysis.nifty.dailyMovePct),
         expectedRange: analysis.nifty.range && {
@@ -163,16 +175,30 @@ function buildPrompt(
         pctFrom52WeekHigh: round(analysis.nifty.from52wHighPct),
         oneMonthReturnPct: round(analysis.nifty.monthReturnPct),
       },
+      giftNifty: analysis.gift && {
+        reported: analysis.gift.text,
+        direction: analysis.gift.direction,
+        impliedMovePct: round(analysis.gift.changePct),
+      },
       globalCue: {
-        ...analysis.globalCue,
-        usFuturesPct: round(analysis.globalCue.usFuturesPct),
-        asiaAvgPct: round(analysis.globalCue.asiaAvgPct),
-        combinedPct: round(analysis.globalCue.combinedPct),
-        note: "Gap estimate = beta x average(US futures, Asia today). A rough heuristic; adjust with reasons if warranted.",
+        lastUsSessionPct: round(analysis.globalCue.usSessionPct),
+        usFuturesSinceUsClosePct: round(analysis.globalCue.usFuturesPct),
+        asiaNowPct: round(analysis.globalCue.asiaAvgPct),
+        asiaOpeningGapPct: round(analysis.globalCue.asiaOpenGapPct),
+        asiaMarkets: analysis.globalCue.asiaMarkets,
+        gapModel: {
+          factor: analysis.globalCue.gapModel.factor,
+          fittedOnDays: analysis.globalCue.gapModel.days,
+          typicalMissPct: round(analysis.globalCue.gapModel.maePct),
+          typicalMissIfAlwaysFlatPct: round(analysis.globalCue.gapModel.zeroMaePct),
+        },
       },
       commodities: {
         goldInRupeesChangePct: round(analysis.commodities.goldInrPct),
         silverInRupeesChangePct: round(analysis.commodities.silverInrPct),
+        measuredSinceLastIndianClose: analysis.commodities.measuredSinceIndianClose,
+        goldEtfFollowsMetalBy: round(analysis.commodities.goldEtfBeta),
+        silverEtfFollowsMetalBy: round(analysis.commodities.silverEtfBeta),
         goldInRupees1MonthPct: round(analysis.commodities.goldInrMonthPct),
         silverInRupees1MonthPct: round(analysis.commodities.silverInrMonthPct),
       },
@@ -185,7 +211,9 @@ function buildPrompt(
       weightPct: round(h.weight * 100, 1),
       valueRs: round(h.value, 0),
       expectedMovePct: round(h.estPct),
+      expectedMoveRangePct: h.estRange && { low: round(h.estRange.low), high: round(h.estRange.high) },
       expectedMoveBasis: h.driverLabel,
+      inNews: h.inNews,
       pctVsAverageCost: round(h.vsAvgCostPct, 1),
       ...signalData(signals.get(h.symbol)),
     })),

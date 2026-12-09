@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local portfolio database
 /data/
+
+# browser automation scratch files
+/.playwright-mcp/
