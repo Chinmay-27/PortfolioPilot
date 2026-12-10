@@ -260,10 +260,14 @@ export async function getVerdict(
   signals: Map<string, HoldingSignal>,
   events: MarketEvent[],
 ) {
-  const { output, costUsd } = await runClaude({
-    system: SYSTEM,
-    prompt: buildPrompt(analysis, market, headlines, signals, events),
-    schema: SCHEMA,
-  });
+  // Usually 10–20 seconds. A call that hangs is cut short and tried once more.
+  const run = () =>
+    runClaude({
+      system: SYSTEM,
+      prompt: buildPrompt(analysis, market, headlines, signals, events),
+      schema: SCHEMA,
+      timeoutMs: 2 * 60_000,
+    });
+  const { output, costUsd } = await run().catch(run);
   return { verdict: output as Verdict, costUsd };
 }

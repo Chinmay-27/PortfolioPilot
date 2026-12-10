@@ -1,11 +1,12 @@
 import { io } from "next/cache";
+import { after } from "next/server";
 import { getPortfolio, todayIso } from "../data";
 import { analyse, type HoldingInput } from "./analysis";
 import { getGapModel, getMetalModels, overnightMetalMoves } from "./calibration";
 import { readGiftNifty } from "./gift";
-import { collectMarket } from "./market";
+import { collectMarket, type MarketData } from "./market";
 import { collectNews } from "./news";
-import { readBrief, readBriefList, saveBrief, scorecard, scorePendingBriefs, trackRecord, type Brief } from "./store";
+import { readBrief, readBriefList, saveBrief, saveVerdict, scorecard, scorePendingBriefs, trackRecord, type Brief } from "./store";
 import { getVerdict, type Verdict } from "./verdict";
 import { getSignals } from "../signals";
 import { getDriverProfiles, niftyBeta } from "../insights";
@@ -17,6 +18,13 @@ const BRIEF_EVENT_DAYS = 7;
 /** Collects data, computes the numbers, asks Claude Code for a verdict, and saves the brief. */
 export async function createBrief() {
   const today = todayIso();
+  // Seconds per step, returned so the job log shows where a slow run spent its time.
+  const timings: Record<string, number> = {};
+  let lap = Date.now();
+  const mark = (step: string) => {
+    timings[step] = Math.round((Date.now() - lap) / 100) / 10;
+    lap = Date.now();
+  };
   const [portfolio, market, gapModel, metals] = await Promise.all([
     getPortfolio(),
     collectMarket(),
@@ -24,6 +32,7 @@ export async function createBrief() {
     getMetalModels(),
   ]);
   const profiles = await getDriverProfiles(portfolio.holdings.map((h) => h.symbol));
+  mark("data");
   if (!market.readings.nifty) {
     throw new Error("Couldn't fetch Nifty data from Yahoo Finance. Try again in a minute.");
   }
@@ -39,11 +48,10 @@ export async function createBrief() {
     niftyBeta: niftyBeta(profiles.get(h.symbol)),
     residualVolPct: profiles.get(h.symbol)?.model.residualVolPct ?? null,
   }));
-  const [headlines, signals] = await Promise.all([
-    collectNews(holdings),
-    getSignals(holdings),
-    refreshEvents(holdings), // at most once a day; keeps the last list if it fails
-  ]);
+  const [headlines, signals] = await Promise.all([collectNews(holdings), getSignals(holdings)]);
+  // Event discovery is a web-search Claude run of several minutes, so it runs after the
+  // response and the brief uses the list found last time. At most once a day.
+  after(() => refreshEvents(holdings));
   const events = readUpcomingEvents(BRIEF_EVENT_DAYS, today);
   const inNews = new Set(headlines.flatMap((h) => h.symbols));
   for (const h of holdings) h.inNews = inNews.has(h.symbol);
@@ -54,6 +62,7 @@ export async function createBrief() {
     overnight: await overnightMetalMoves(nifty.asOf),
     gift: readGiftNifty(headlines, nifty.price),
   });
+  mark("news");
 
   let verdict: Verdict | null = null;
   let error: string | null = null;
@@ -63,10 +72,35 @@ export async function createBrief() {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
+  mark("verdict");
 
   saveBrief(today, market, analysis, headlines, signals, events, portfolio.broker, { verdict, error, costUsd });
   await scorePendingBriefs();
-  return { date: today, verdictError: error };
+  return { date: today, verdictError: error, timings };
+}
+
+/**
+ * Asks Claude again for a brief whose verdict failed, from the numbers and headlines saved
+ * with it, so the verdict reflects the same pre-market data rather than a later refetch.
+ */
+export async function retryVerdict(date = todayIso()) {
+  const brief = readBrief(date);
+  if (!brief) throw new Error(`No brief saved for ${date}.`);
+  if (brief.verdict) return { date, verdictError: null };
+  const { data } = brief;
+  const market = {
+    readings: Object.fromEntries(data.readings.map((r) => [r.key, r])),
+    missing: data.missing,
+  } as MarketData;
+  let result: { verdict: Verdict | null; error: string | null; costUsd: number | null };
+  try {
+    const signals = new Map(Object.entries(data.signals ?? {}));
+    result = { ...(await getVerdict(data.analysis, market, data.headlines, signals, data.events ?? [])), error: null };
+  } catch (e) {
+    result = { verdict: null, error: e instanceof Error ? e.message : String(e), costUsd: null };
+  }
+  saveVerdict(date, result);
+  return { date, verdictError: result.error };
 }
 
 export async function getBriefPage(date?: string) {

@@ -8,7 +8,7 @@ import {
   type Category, type Importance,
 } from "@/lib/events";
 import { BUCKETS, writeTargets, type BucketKey } from "@/lib/allocation";
-import { createBrief } from "@/lib/brief";
+import { createBrief, retryVerdict } from "@/lib/brief";
 import { readBrokerHoldings, syncGroww } from "@/lib/groww";
 import { nameKey, parseTrades } from "@/lib/import";
 import { buildPositions, OversellError, type Transaction } from "@/lib/portfolio";
@@ -153,6 +153,16 @@ export async function generateBrief(): Promise<FormState> {
     return verdictError
       ? { ok: false, message: `Saved the market numbers, but the AI verdict failed: ${verdictError}` }
       : { ok: true, message: "Brief ready." };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function retryBriefVerdict(): Promise<FormState> {
+  try {
+    const { verdictError } = await retryVerdict();
+    refresh();
+    return verdictError ? { ok: false, message: `The AI verdict failed again: ${verdictError}` } : { ok: true, message: "Verdict ready." };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) };
   }

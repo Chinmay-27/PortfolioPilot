@@ -119,6 +119,14 @@ export function saveBrief(
   );
 }
 
+/** Replaces only the verdict of a saved brief, e.g. after retrying a failed Claude call. */
+export function saveVerdict(date: string, result: { verdict: Verdict | null; error: string | null; costUsd: number | null }) {
+  db.prepare(
+    `UPDATE briefs SET verdict = ?, verdict_error = ?, data = json_set(data, '$.costUsd', ?), outcome = NULL
+     WHERE brief_date = ?`,
+  ).run(result.verdict ? JSON.stringify(result.verdict) : null, result.error, result.costUsd, date);
+}
+
 export function readBrief(date: string) {
   const row = db.prepare("SELECT * FROM briefs WHERE brief_date = ?").get(date) as BriefRow | undefined;
   return row ? fromRow(row) : null;

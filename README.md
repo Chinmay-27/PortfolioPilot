@@ -18,10 +18,10 @@ Requires Node 22.13+ (uses the built-in `node:sqlite`). Your data lives in `data
 | Job | When | What |
 | --- | --- | --- |
 | `com.portfoliopilot.server` | Always | Production server on :3000 (`scripts/serve.sh`), restarted if it stops |
-| `com.portfoliopilot.morning-brief` | Daily 08:20 | Generates the brief (`scripts/morning-brief.sh`) |
+| `com.portfoliopilot.morning-brief` | Daily 08:20, rechecked 08:35, 08:50, 09:05 | Generates the brief (`scripts/morning-brief.sh`); a recheck does nothing if the brief is complete, retries the AI verdict if only that failed |
 | `com.portfoliopilot.close-review` | Weekdays 16:05 | Grades the brief and shows a notification (`scripts/close-review.sh`) |
 
-The scheduled scripts call the app with `BRIEF_TRIGGER_TOKEN` from `.env`. Logs are in `data/logs/`. After changing code, run `scripts/rebuild.sh` to build and restart the server. A job missed while the Mac sleeps runs when it wakes; one missed while it's off is skipped.
+The scheduled scripts call the app with `BRIEF_TRIGGER_TOKEN` from `.env`. Logs are in `data/logs/`. After changing code, run `scripts/rebuild.sh` to build and restart the server. A job missed while the Mac sleeps runs when it wakes; one missed while it's off is skipped. macOS may start a job during a few-second background wake and put the Mac back to sleep mid-run: the morning script holds it awake while it runs (this works with the lid open; a closed lid on battery sleeps regardless) and the rechecks pick up anything left unfinished. For a dependable 08:20 run, schedule a wake: `sudo pmset repeat wakeorpoweron MTWRFSU 08:18:00`.
 
 ## Groww sync (optional, read-only)
 

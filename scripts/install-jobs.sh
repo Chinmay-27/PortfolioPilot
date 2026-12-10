@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Installs (or updates) PortfolioPilot's launchd jobs for this user:
 #   com.portfoliopilot.server        production server on :3000, restarted if it stops
-#   com.portfoliopilot.morning-brief brief every day at 08:20
+#   com.portfoliopilot.morning-brief brief every day at 08:20, rechecked at 08:35, 08:50, 09:05
 #   com.portfoliopilot.close-review  grading + notification on weekdays at 16:05
 # Times are the Mac's local time (IST here). Safe to re-run.
 
@@ -27,6 +27,11 @@ $2
 PLIST
   plutil -lint "$AGENTS/$1.plist" >/dev/null
   launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
+  # bootout returns before a running job has stopped; bootstrapping too soon fails with error 5.
+  for _ in {1..20}; do
+    launchctl print "$DOMAIN/$1" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
   launchctl bootstrap "$DOMAIN" "$AGENTS/$1.plist"
   echo "installed $1"
 }
@@ -58,7 +63,12 @@ write_job com.portfoliopilot.server "	<key>ProgramArguments</key>
 write_job com.portfoliopilot.morning-brief "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/morning-brief.sh</string></array>
 	<key>StartCalendarInterval</key>
-	<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>20</integer></dict>"
+	<array>
+		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>20</integer></dict>
+		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>50</integer></dict>
+		<dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>5</integer></dict>
+	</array>"
 
 write_job com.portfoliopilot.close-review "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/close-review.sh</string></array>

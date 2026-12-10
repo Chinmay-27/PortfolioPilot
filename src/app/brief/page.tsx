@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { generateBrief } from "@/app/actions";
+import { generateBrief, retryBriefVerdict } from "@/app/actions";
 import { LongActionButton } from "@/components/long-action-button";
 import { getBriefPage } from "@/lib/brief";
 import type { Brief } from "@/lib/brief/store";
@@ -50,11 +50,21 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
             </p>
           </div>
           {isToday && (
-            <LongActionButton
-              action={generateBrief}
-              label={brief ? "Regenerate" : "Generate today's brief"}
-              hint="Fetching markets, news and events, then asking Claude. Usually under a minute."
-            />
+            <div className="flex gap-2">
+              {brief && !brief.verdict && (
+                <LongActionButton
+                  action={retryBriefVerdict}
+                  label="Retry verdict"
+                  hint="Asking Claude again with the numbers saved at the time. Usually under 30 seconds."
+                  variant="ghost"
+                />
+              )}
+              <LongActionButton
+                action={generateBrief}
+                label={brief ? "Regenerate" : "Generate today's brief"}
+                hint="Fetching markets and news, then asking Claude. Usually under a minute."
+              />
+            </div>
           )}
         </div>
 
