@@ -481,7 +481,7 @@ function GapExplainer({ analysis }: { analysis: Brief["data"]["analysis"] }) {
       Gap estimate: {n.gapSourceLabel}
       {analysis.gift && <> (&ldquo;{analysis.gift.text}&rdquo;)</>}. Alternatives: fitted{" "}
       {pctPoints(n.gapEstimates.fitted)}
-      {model.fitted && ` (factor ${model.factor} on the last US session ${pctPoints(g.usSessionPct)}${g.usFuturesSinceClosePct != null ? ` plus S&P futures since its close ${pctPoints(g.usFuturesSinceClosePct)}` : ""} and Asia's opening gap ${pctPoints(g.asiaOpenGapPct)}; fitted on ${model.days} days, typical miss ${model.maePct?.toFixed(2)} points vs ${model.zeroMaePct?.toFixed(2)} for always guessing flat)`}
+      {model.fitted && ` (factor ${model.factor} on the last US session ${pctPoints(g.usSessionPct)}${g.usFuturesSinceClosePct != null ? ` plus S&P futures since its close ${pctPoints(g.usFuturesSinceClosePct)}` : ""} and Asia's opening gap ${pctPoints(g.asiaOpenGapPct)}${model.rupeeFactor && g.rupeeOvernightPct != null ? `, minus ${model.rupeeFactor} × the rupee's overnight fall ${pctPoints(g.rupeeOvernightPct)}` : ""}; fitted on ${model.days} days, typical miss ${model.maePct?.toFixed(2)} points vs ${model.zeroMaePct?.toFixed(2)} for always guessing flat)`}
       , old rule {pctPoints(n.gapEstimates.rule)}.
     </>
   );

@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { fetchHistory, fetchIntraday, istDate, priceAt, type Bar, type Tick } from "./market";
+import { fetchHistory, fetchIntraday, historySymbol, istDate, priceAt, type Bar, type Tick } from "./market";
 
 /**
  * Fits the brief's rules on market history instead of guessing them, and caches
@@ -14,10 +14,12 @@ export const DEFAULT_GAP_FACTOR = 0.5;
 
 export type GapModel = {
   /**
-   * Expected Nifty gap = factor × average(US cue, Asia's opening gap), where the US cue is the
-   * last cash session plus S&P futures since its close (news after the close, e.g. a Fed decision).
+   * Expected Nifty gap = factor × average(US cue, Asia's opening gap) − rupeeFactor × the rupee's
+   * overnight fall against the dollar since the last Indian close. The US cue is the last cash
+   * session plus S&P futures since its close (news after the close, e.g. a Fed decision).
    */
   factor: number;
+  rupeeFactor: number;
   fitted: boolean;
   days: number;
   from: string | null;
@@ -40,7 +42,7 @@ export type MetalModel = {
 export type MetalModels = { gold: MetalModel; silver: MetalModel };
 
 const DEFAULT_GAP: GapModel = {
-  factor: DEFAULT_GAP_FACTOR, fitted: false, days: 0, from: null, to: null,
+  factor: DEFAULT_GAP_FACTOR, rupeeFactor: 0, fitted: false, days: 0, from: null, to: null,
   maePct: null, zeroMaePct: null, oldRuleMaePct: null, directionHitPct: null,
 };
 const DEFAULT_METAL: MetalModel = { beta: 1, fitted: false, days: 0, correlation: null };
@@ -112,14 +114,15 @@ function knownAt(ticks: Tick[], ms: number, barMs: number) {
 }
 
 async function fitGapModel(): Promise<GapModel | null> {
-  const [[nifty, spx, ...asia], futures] = await Promise.all([
+  const [[nifty, spx, ...asia], futures, usdInr] = await Promise.all([
     Promise.all(["^NSEI", "^GSPC", "^N225", "^HSI", "^KS11"].map((s) => fetchHistory(s, "2y"))),
     fetchIntraday("ES=F", "730d", "60m"),
+    fetchIntraday("INR=X", "730d", "60m"),
   ]);
-  if (!nifty || !spx || !futures?.length || asia.some((a) => !a)) return null;
+  if (!nifty || !spx || !futures?.length || !usdInr?.length || asia.some((a) => !a)) return null;
   const asiaIndex = asia.map((bars) => new Map(bars!.map((b, i) => [b.date, i])));
 
-  const rows: { date: string; gap: number; cue: number }[] = [];
+  const rows: { date: string; gap: number; cue: number; rupee: number }[] = [];
   for (let i = 1; i < nifty.length; i++) {
     const { date, open } = nifty[i];
     if (open === null) continue;
@@ -137,22 +140,37 @@ async function fitGapModel(): Promise<GapModel | null> {
       return g === null ? [] : [g];
     });
     if (gaps.length === 0) continue;
-    rows.push({ date, gap: (open / nifty[i - 1].close - 1) * 100, cue: (us + mean(gaps)) / 2 });
+    const prevCloseMs = utcMs(nifty[i - 1].date, 10, 0);
+    if (prevCloseMs - HOUR_MS < usdInr[0].t) continue;
+    const fxAtClose = knownAt(usdInr, prevCloseMs, HOUR_MS);
+    const fxAtBrief = knownAt(usdInr, utcMs(date, 2, 50), HOUR_MS);
+    if (fxAtClose === null || fxAtBrief === null) continue;
+    rows.push({
+      date,
+      gap: (open / nifty[i - 1].close - 1) * 100,
+      cue: (us + mean(gaps)) / 2,
+      rupee: (fxAtBrief / fxAtClose - 1) * 100,
+    });
   }
   if (rows.length < 120) return null;
 
-  const maeFor = (factor: number) => mean(rows.map((r) => Math.abs(factor * r.cue - r.gap)));
+  const predict = (r: (typeof rows)[number], factor: number, rupeeFactor: number) => factor * r.cue - rupeeFactor * r.rupee;
+  const maeFor = (factor: number, rupeeFactor = 0) => mean(rows.map((r) => Math.abs(predict(r, factor, rupeeFactor) - r.gap)));
   // Minimise the average miss rather than squared error, so a few huge gaps don't dominate.
   let factor = 0;
+  let rupeeFactor = 0;
   let best = Infinity;
-  for (let f = 0; f <= 1.0001; f += 0.01) {
-    const m = maeFor(f);
-    if (m < best) [factor, best] = [Number(f.toFixed(2)), m];
+  for (let f = 0; f <= 100; f++) {
+    for (let m = 0; m <= 150; m++) {
+      const e = maeFor(f / 100, m / 100);
+      if (e < best) [factor, rupeeFactor, best] = [f / 100, m / 100, e];
+    }
   }
-  const moved = rows.filter((r) => r.cue !== 0 && r.gap !== 0);
+  const moved = rows.filter((r) => predict(r, factor, rupeeFactor) !== 0 && r.gap !== 0);
 
   return {
     factor,
+    rupeeFactor,
     fitted: true,
     days: rows.length,
     from: rows[0].date,
@@ -160,13 +178,14 @@ async function fitGapModel(): Promise<GapModel | null> {
     maePct: best,
     zeroMaePct: maeFor(0),
     oldRuleMaePct: maeFor(DEFAULT_GAP_FACTOR),
-    directionHitPct: (moved.filter((r) => Math.sign(r.cue) === Math.sign(r.gap)).length / moved.length) * 100,
+    directionHitPct:
+      (moved.filter((r) => Math.sign(predict(r, factor, rupeeFactor)) === Math.sign(r.gap)).length / moved.length) * 100,
   };
 }
 
 export function getGapModel() {
-  // v2: the US cue includes futures since the US close.
-  return cached("gapModel:v2", fitGapModel, DEFAULT_GAP);
+  // v3: the US cue includes futures since the US close, and the overnight rupee move is a term.
+  return cached("gapModel:v3", fitGapModel, DEFAULT_GAP);
 }
 
 /** S&P 500 futures now against the US cash close of `usSessionDate`: how US markets took news after the close. */
@@ -215,9 +234,55 @@ export async function getMetalModels(): Promise<MetalModels> {
   return { gold, silver };
 }
 
+// ---------- Sensitivity to the rupee ----------
+
+export type RupeeSensitivity = {
+  /** % move per 1% rise in USD/INR (the rupee weakening). */
+  beta: number;
+  correlation: number;
+  weeks: number;
+};
+
+/**
+ * Weekly rather than daily moves: Yahoo's USD/INR closes at a different time of day than the
+ * NSE, which hides most of the link day to day (a gold ETF shows ~0.0 daily vs ~0.5 weekly).
+ * Every 5-day window is used, overlapping, because non-overlapping weeks give quite different
+ * answers depending on the weekday they start on.
+ */
+async function fitRupee(symbol: string): Promise<RupeeSensitivity | null> {
+  const [bars, usdInr] = await Promise.all([fetchHistory(historySymbol(symbol), "2y"), fetchHistory("INR=X", "2y")]);
+  if (!bars || !usdInr) return null;
+  const fx = new Map(usdInr.map((b) => [b.date, b.close]));
+  const x: number[] = [];
+  const y: number[] = [];
+  for (let i = 5; i < bars.length; i++) {
+    const [from, to] = [bars[i - 5], bars[i]];
+    const [fxFrom, fxTo] = [fx.get(from.date), fx.get(to.date)];
+    if (!fxFrom || !fxTo) continue;
+    x.push((fxTo / fxFrom - 1) * 100);
+    y.push((to.close / from.close - 1) * 100);
+  }
+  if (x.length < 200) return null;
+  const { slope, correlation } = slopeAndCorr(x, y);
+  return { beta: slope, correlation, weeks: Math.round(x.length / 5) };
+}
+
+export async function getRupeeSensitivities(symbols: string[]) {
+  const fits = await Promise.all(
+    symbols.map((s) => cached<RupeeSensitivity | null>(`rupee:${s}`, () => fitRupee(s), null)),
+  );
+  return new Map(symbols.map((s, i) => [s, fits[i]]));
+}
+
 // ---------- Overnight metal moves for today's brief ----------
 
-export type OvernightMoves = { goldInrPct: number | null; silverInrPct: number | null; since: number };
+export type OvernightMoves = {
+  goldInrPct: number | null;
+  silverInrPct: number | null;
+  /** USD/INR since the last Indian close: positive means the rupee weakened. */
+  usdInrPct: number;
+  since: number;
+};
 
 /** Gold and silver in rupees, measured from the last Indian close rather than the previous US settlement. */
 export async function overnightMetalMoves(lastIndianClose: number): Promise<OvernightMoves | null> {
@@ -232,5 +297,5 @@ export async function overnightMetalMoves(lastIndianClose: number): Promise<Over
   const fx = move(usdInr);
   if (fx === null) return null;
   const inRupees = (pct: number | null) => (pct === null ? null : ((1 + pct / 100) * (1 + fx / 100) - 1) * 100);
-  return { goldInrPct: inRupees(move(gold)), silverInrPct: inRupees(move(silver)), since: lastIndianClose };
+  return { goldInrPct: inRupees(move(gold)), silverInrPct: inRupees(move(silver)), usdInrPct: fx, since: lastIndianClose };
 }

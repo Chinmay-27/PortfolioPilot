@@ -1,5 +1,6 @@
 import { io } from "next/cache";
 import { classifyHolding } from "./brief/analysis";
+import { getRupeeSensitivities } from "./brief/calibration";
 import { getPortfolio } from "./data";
 import { db } from "./db";
 import { getQuotes } from "./quotes";
@@ -83,7 +84,11 @@ export async function getPlan(amount: number | null) {
   const instrument = Object.fromEntries(
     BUCKETS.map((b) => [b.key, b.key === "stocks" ? null : (members.get(b.key)?.[0]?.symbol ?? b.fallback)]),
   ) as Record<BucketKey, string | null>;
-  const quotes = await getQuotes(Object.values(instrument).filter((s): s is string => s !== null));
+  const instruments = Object.values(instrument).filter((s): s is string => s !== null);
+  const [quotes, rupee] = await Promise.all([
+    getQuotes(instruments),
+    getRupeeSensitivities([...new Set([...portfolio.holdings.map((h) => h.symbol), ...instruments])]),
+  ]);
 
   const split = amount && amount > 0 ? splitNewMoney(current, targets, amount) : null;
   const price = (key: BucketKey) => (instrument[key] ? (quotes.get(instrument[key]!)?.price ?? null) : null);
@@ -131,7 +136,31 @@ export async function getPlan(amount: number | null) {
 
   const spent = rows.reduce((s, r) => s + r.spend, 0);
   const totalAfter = total + spent;
+
+  // Rupee exposure: the portfolio's % move per 1% weakening of the rupee, now and after buying.
+  // New money in "stocks of your choice" is assumed to behave like the stocks already held.
+  const rupeeRs = (key: BucketKey) =>
+    (members.get(key) ?? []).reduce((s, h) => s + (h.value ?? 0) * (rupee.get(h.symbol)?.beta ?? 0), 0);
+  const bucketBeta = (key: BucketKey) => (current[key] > 0 ? rupeeRs(key) / current[key] : 0);
+  const rupeeBuckets = BUCKETS.map((b) => ({
+    key: b.key,
+    label: b.label,
+    pctPoints: total > 0 ? rupeeRs(b.key) / total : 0,
+  })).filter((b) => b.pctPoints !== 0);
+  const addedRs = rows.reduce((s, r) => {
+    const beta = r.symbol ? (rupee.get(r.symbol)?.beta ?? 0) : bucketBeta(r.key);
+    return s + r.spend * beta;
+  }, 0);
+  const heldRs = BUCKETS.reduce((s, b) => s + rupeeRs(b.key), 0);
+  const unmeasured = portfolio.holdings.filter((h) => !rupee.get(h.symbol)).map((h) => h.symbol);
+
   return {
+    rupee: {
+      nowPct: total > 0 ? heldRs / total : null,
+      afterPct: amount && totalAfter > 0 ? (heldRs + addedRs) / totalAfter : null,
+      buckets: rupeeBuckets,
+      unmeasured,
+    },
     total,
     amount,
     targets,

@@ -183,11 +183,13 @@ function buildPrompt(
       globalCue: {
         lastUsSessionPct: round(analysis.globalCue.usSessionPct),
         usFuturesSinceUsClosePct: round(analysis.globalCue.usFuturesSinceClosePct ?? analysis.globalCue.usFuturesPct),
+        usdInrSinceIndianClosePct: round(analysis.globalCue.rupeeOvernightPct),
         asiaNowPct: round(analysis.globalCue.asiaAvgPct),
         asiaOpeningGapPct: round(analysis.globalCue.asiaOpenGapPct),
         asiaMarkets: analysis.globalCue.asiaMarkets,
         gapModel: {
           factor: analysis.globalCue.gapModel.factor,
+          lessPerPctRupeeWeakening: analysis.globalCue.gapModel.rupeeFactor ?? 0,
           fittedOnDays: analysis.globalCue.gapModel.days,
           typicalMissPct: round(analysis.globalCue.gapModel.maePct),
           typicalMissIfAlwaysFlatPct: round(analysis.globalCue.gapModel.zeroMaePct),

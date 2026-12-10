@@ -113,9 +113,14 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
   const fittedCuePct = average([usCuePct, asiaOpenGapPct].filter((x): x is number => x !== null));
 
   // Every estimator is kept so the track record can show which one actually works.
+  // A weaker rupee overnight has tended to mean a lower open (foreign selling).
+  const rupeeOvernightPct = !marketOpen ? (ctx.overnight?.usdInrPct ?? null) : null;
   const estimates = {
     rule: globalCuePct !== null ? clampGap(OLD_RULE_FACTOR * globalCuePct) : null,
-    fitted: fittedCuePct !== null ? clampGap(ctx.gapModel.factor * fittedCuePct) : null,
+    fitted:
+      fittedCuePct !== null
+        ? clampGap(ctx.gapModel.factor * fittedCuePct - (ctx.gapModel.rupeeFactor ?? 0) * (rupeeOvernightPct ?? 0))
+        : null,
     gift: ctx.gift?.changePct ?? null,
   };
 
@@ -232,6 +237,7 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
       usFuturesPct,
       usSessionPct,
       usFuturesSinceClosePct: usSessionPct !== null ? ctx.usFuturesSinceClosePct : null,
+      rupeeOvernightPct,
       asiaAvgPct,
       asiaOpenGapPct,
       asiaMarkets: asiaToday.map((x) => x.label),

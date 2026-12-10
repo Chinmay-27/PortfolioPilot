@@ -103,6 +103,10 @@ export const HISTORY_PROXIES: Record<string, { symbol: string; reason: string }>
     symbol: "SILVERBEES.NS",
     reason: "Yahoo's Tata Silver ETF history is mostly stale, so Nippon's silver ETF (same domestic silver price) stands in",
   },
+  "MID150BEES.NS": {
+    symbol: "NIFTYMIDCAP150.NS",
+    reason: "Yahoo has only a few weeks of usable history for this ETF, so the Nifty Midcap 150 index it tracks stands in",
+  },
 };
 
 export function historySymbol(symbol: string) {

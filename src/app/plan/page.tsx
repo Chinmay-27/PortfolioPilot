@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { TargetsForm } from "@/components/targets-form";
 import { getPlan } from "@/lib/allocation";
-import { DASH, money, splitSymbol } from "@/lib/format";
+import { DASH, money, pctPoints, signedMoney, splitSymbol } from "@/lib/format";
 
 export default function PlanPage({ searchParams }: PageProps<"/plan">) {
   return (
@@ -69,6 +69,7 @@ async function PlanView({ searchParams }: { searchParams: PageProps<"/plan">["se
             </tbody>
           </table>
         </div>
+        <RupeeExposure rupee={plan.rupee} total={plan.total} amount={amount} />
       </section>
 
       <section className="space-y-3">
@@ -150,6 +151,51 @@ async function PlanView({ searchParams }: { searchParams: PageProps<"/plan">["se
         <TargetsForm buckets={plan.rows.map((r) => ({ key: r.key, label: r.label, targetPct: r.targetPct }))} />
       </section>
     </>
+  );
+}
+
+/** How the portfolio has moved with the rupee, and how the planned purchase would change that. */
+function RupeeExposure({
+  rupee,
+  total,
+  amount,
+}: {
+  rupee: Awaited<ReturnType<typeof getPlan>>["rupee"];
+  total: number;
+  amount: number | null;
+}) {
+  if (rupee.nowPct === null) return null;
+  const hedged = Math.abs(rupee.nowPct) < 0.2;
+  return (
+    <div className="card space-y-2 p-4 text-sm">
+      <p>
+        <span className="font-medium">Rupee exposure:</span> when the rupee has weakened 1% against the dollar, your
+        portfolio has moved about <span className="font-medium tabular-nums">{pctPoints(rupee.nowPct)}</span> (
+        {signedMoney((rupee.nowPct / 100) * total)}).{" "}
+        {hedged
+          ? "Gold gains and equity losses roughly cancel out, so a falling rupee barely moves the total."
+          : rupee.nowPct > 0
+            ? "You gain when the rupee falls, mostly through gold."
+            : "You lose when the rupee falls, mostly through Indian equities."}
+      </p>
+      {rupee.buckets.length > 0 && (
+        <p className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+          {rupee.buckets.map((b) => `${b.label} ${pctPoints(b.pctPoints)}`).join(" · ")}
+        </p>
+      )}
+      {amount && rupee.afterPct !== null && (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          After the purchase below: <span className="tabular-nums">{pctPoints(rupee.afterPct)}</span> per 1% fall in the
+          rupee.
+        </p>
+      )}
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        Measured on weekly moves over 2 years. These links are loose (most correlations 0.2–0.4), so read them as
+        tendencies.
+        {rupee.unmeasured.length > 0 &&
+          ` Not enough history for ${rupee.unmeasured.map((s) => splitSymbol(s).ticker).join(", ")}, counted as 0.`}
+      </p>
+    </div>
   );
 }
 
