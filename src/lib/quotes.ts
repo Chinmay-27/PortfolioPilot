@@ -117,8 +117,3 @@ export async function getQuotes(symbols: string[], { force = false } = {}) {
 
   return result;
 }
-
-/** Looks up a symbol, using the cache when fresh. Returns null if Yahoo doesn't know it. */
-export async function lookupSymbol(symbol: string) {
-  return (await getQuotes([symbol])).get(symbol) ?? null;
-}
