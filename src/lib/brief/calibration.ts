@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { fetchHistory, fetchIntraday, istDate, priceAt, type Bar } from "./market";
+import { fetchHistory, fetchIntraday, istDate, priceAt, type Bar, type Tick } from "./market";
 
 /**
  * Fits the brief's rules on market history instead of guessing them, and caches
@@ -7,12 +7,16 @@ import { fetchHistory, fetchIntraday, istDate, priceAt, type Bar } from "./marke
  */
 
 const REFIT_DAYS = 7;
+const HOUR_MS = 3_600_000;
 
 /** Used until a fit exists. */
 export const DEFAULT_GAP_FACTOR = 0.5;
 
 export type GapModel = {
-  /** Expected Nifty gap = factor × average(last US session, Asia's opening gap). */
+  /**
+   * Expected Nifty gap = factor × average(US cue, Asia's opening gap), where the US cue is the
+   * last cash session plus S&P futures since its close (news after the close, e.g. a Fed decision).
+   */
   factor: number;
   fitted: boolean;
   days: number;
@@ -96,11 +100,23 @@ function openGap(bars: Bar[], index: Map<string, number>, date: string) {
   return open !== null ? (open / bars[i - 1].close - 1) * 100 : null;
 }
 
+/** 16:00 New York time on a US trading date, in epoch ms (20:00 UTC in daylight time, else 21:00). */
+function usCloseMs(date: string) {
+  const nyHour = new Date(utcMs(date, 20, 0)).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false });
+  return utcMs(date, Number(nyHour) === 16 ? 20 : 21, 0);
+}
+
+/** Bars are stamped at their start, so the price known at a moment is the last bar that had ended by then. */
+function knownAt(ticks: Tick[], ms: number, barMs: number) {
+  return priceAt(ticks, ms - barMs);
+}
+
 async function fitGapModel(): Promise<GapModel | null> {
-  const [nifty, spx, ...asia] = await Promise.all(
-    ["^NSEI", "^GSPC", "^N225", "^HSI", "^KS11"].map((s) => fetchHistory(s, "2y")),
-  );
-  if (!nifty || !spx || asia.some((a) => !a)) return null;
+  const [[nifty, spx, ...asia], futures] = await Promise.all([
+    Promise.all(["^NSEI", "^GSPC", "^N225", "^HSI", "^KS11"].map((s) => fetchHistory(s, "2y"))),
+    fetchIntraday("ES=F", "730d", "60m"),
+  ]);
+  if (!nifty || !spx || !futures?.length || asia.some((a) => !a)) return null;
   const asiaIndex = asia.map((bars) => new Map(bars!.map((b, i) => [b.date, i])));
 
   const rows: { date: string; gap: number; cue: number }[] = [];
@@ -110,7 +126,12 @@ async function fitGapModel(): Promise<GapModel | null> {
     // The last US session that finished before this Indian open, and after the previous Indian close.
     const j = spx.findLastIndex((b) => b.date < date);
     if (j < 1 || spx[j].date < nifty[i - 1].date) continue;
-    const us = (spx[j].close / spx[j - 1].close - 1) * 100;
+    const closeMs = usCloseMs(spx[j].date);
+    if (closeMs - HOUR_MS < futures[0].t) continue;
+    const futAtClose = knownAt(futures, closeMs, HOUR_MS);
+    const futAtBrief = knownAt(futures, utcMs(date, 2, 50), HOUR_MS);
+    if (futAtClose === null || futAtBrief === null) continue;
+    const us = (spx[j].close / spx[j - 1].close - 1) * 100 + (futAtBrief / futAtClose - 1) * 100;
     const gaps = asia.flatMap((bars, k) => {
       const g = openGap(bars!, asiaIndex[k], date);
       return g === null ? [] : [g];
@@ -144,7 +165,17 @@ async function fitGapModel(): Promise<GapModel | null> {
 }
 
 export function getGapModel() {
-  return cached("gapModel", fitGapModel, DEFAULT_GAP);
+  // v2: the US cue includes futures since the US close.
+  return cached("gapModel:v2", fitGapModel, DEFAULT_GAP);
+}
+
+/** S&P 500 futures now against the US cash close of `usSessionDate`: how US markets took news after the close. */
+export async function futuresSinceUsClose(usSessionDate: string | undefined) {
+  if (!usSessionDate) return null;
+  const ticks = await fetchIntraday("ES=F", "5d", "15m");
+  if (!ticks?.length) return null;
+  const atClose = knownAt(ticks, usCloseMs(usSessionDate), 15 * 60_000);
+  return atClose ? (ticks.at(-1)!.close / atClose - 1) * 100 : null;
 }
 
 // ---------- Gold and silver ETFs ----------

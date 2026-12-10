@@ -2,7 +2,7 @@ import { io } from "next/cache";
 import { after } from "next/server";
 import { getPortfolio, todayIso } from "../data";
 import { analyse, type HoldingInput } from "./analysis";
-import { getGapModel, getMetalModels, overnightMetalMoves } from "./calibration";
+import { futuresSinceUsClose, getGapModel, getMetalModels, overnightMetalMoves } from "./calibration";
 import { readGiftNifty } from "./gift";
 import { collectMarket, type MarketData } from "./market";
 import { collectNews } from "./news";
@@ -56,11 +56,16 @@ export async function createBrief() {
   const inNews = new Set(headlines.flatMap((h) => h.symbols));
   for (const h of holdings) h.inNews = inNews.has(h.symbol);
   const nifty = market.readings.nifty;
+  const [overnight, usFuturesSinceClosePct] = await Promise.all([
+    overnightMetalMoves(nifty.asOf),
+    futuresSinceUsClose(market.readings.sp500?.tradeDate),
+  ]);
   const analysis = analyse(market, holdings, today, {
     gapModel,
     metals,
-    overnight: await overnightMetalMoves(nifty.asOf),
+    overnight,
     gift: readGiftNifty(headlines, nifty.price),
+    usFuturesSinceClosePct,
   });
   mark("news");
 

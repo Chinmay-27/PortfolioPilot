@@ -31,11 +31,18 @@ export default function BriefPage({ searchParams }: PageProps<"/brief">) {
 }
 
 async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["searchParams"] }) {
-  const { date } = await searchParams;
+  const { date, view } = await searchParams;
   const requested = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
-  const { today, brief, history, scorecard } = await getBriefPage(requested);
+  const { today, brief: saved, history, scorecard } = await getBriefPage(requested);
   const shownDate = requested ?? today;
   const isToday = shownDate === today;
+  // After-open regenerations are shown by default; the pre-market prediction stays one click away.
+  const showUpdate = Boolean(saved?.update) && view !== "morning";
+  const brief = saved && showUpdate ? { ...saved, ...saved.update!, outcome: null } : saved;
+  const viewHref = (morning: boolean) => {
+    const params = new URLSearchParams({ ...(requested ? { date: requested } : {}), ...(morning ? { view: "morning" } : {}) });
+    return params.size ? `/brief?${params}` : "/brief";
+  };
 
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_16rem]">
@@ -51,7 +58,7 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
           </div>
           {isToday && (
             <div className="flex gap-2">
-              {brief && !brief.verdict && (
+              {saved && !saved.verdict && !showUpdate && (
                 <LongActionButton
                   action={retryBriefVerdict}
                   label="Retry verdict"
@@ -67,6 +74,23 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
             </div>
           )}
         </div>
+
+        {saved?.update && (
+          <p className="rounded-lg border border-zinc-200 px-4 py-2 text-sm text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
+            {showUpdate ? (
+              <>
+                Updated at {timeIst(saved.update.createdAt)}, after the market opened. The {timeIst(saved.createdAt)}{" "}
+                prediction is the one graded after the close.{" "}
+                <Link href={viewHref(true)} className="underline">See the {timeIst(saved.createdAt)} prediction</Link>
+              </>
+            ) : (
+              <>
+                The {timeIst(saved.createdAt)} prediction, graded after the close.{" "}
+                <Link href={viewHref(false)} className="underline">See the {timeIst(saved.update.createdAt)} update</Link>
+              </>
+            )}
+          </p>
+        )}
 
         {brief ? (
           <BriefBody brief={brief} />
@@ -457,7 +481,7 @@ function GapExplainer({ analysis }: { analysis: Brief["data"]["analysis"] }) {
       Gap estimate: {n.gapSourceLabel}
       {analysis.gift && <> (&ldquo;{analysis.gift.text}&rdquo;)</>}. Alternatives: fitted{" "}
       {pctPoints(n.gapEstimates.fitted)}
-      {model.fitted && ` (factor ${model.factor} on the last US session ${pctPoints(g.usSessionPct)} and Asia's opening gap ${pctPoints(g.asiaOpenGapPct)}; fitted on ${model.days} days, typical miss ${model.maePct?.toFixed(2)} points vs ${model.zeroMaePct?.toFixed(2)} for always guessing flat)`}
+      {model.fitted && ` (factor ${model.factor} on the last US session ${pctPoints(g.usSessionPct)}${g.usFuturesSinceClosePct != null ? ` plus S&P futures since its close ${pctPoints(g.usFuturesSinceClosePct)}` : ""} and Asia's opening gap ${pctPoints(g.asiaOpenGapPct)}; fitted on ${model.days} days, typical miss ${model.maePct?.toFixed(2)} points vs ${model.zeroMaePct?.toFixed(2)} for always guessing flat)`}
       , old rule {pctPoints(n.gapEstimates.rule)}.
     </>
   );

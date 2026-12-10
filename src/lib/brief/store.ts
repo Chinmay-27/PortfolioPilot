@@ -61,7 +61,11 @@ export type Brief = {
   verdict: Verdict | null;
   verdictError: string | null;
   outcome: Outcome | null;
+  /** A regeneration after the open. Shown on the page; never graded. */
+  update: BriefUpdate | null;
 };
+
+export type BriefUpdate = Pick<Brief, "createdAt" | "data" | "verdict" | "verdictError">;
 
 type BriefRow = {
   brief_date: string;
@@ -70,6 +74,10 @@ type BriefRow = {
   verdict: string | null;
   verdict_error: string | null;
   outcome: string | null;
+  update_created_at: number | null;
+  update_data: string | null;
+  update_verdict: string | null;
+  update_verdict_error: string | null;
 };
 
 function fromRow(r: BriefRow): Brief {
@@ -80,6 +88,15 @@ function fromRow(r: BriefRow): Brief {
     verdict: r.verdict ? JSON.parse(r.verdict) : null,
     verdictError: r.verdict_error,
     outcome: r.outcome ? JSON.parse(r.outcome) : null,
+    update:
+      r.update_created_at !== null && r.update_data !== null
+        ? {
+            createdAt: r.update_created_at,
+            data: JSON.parse(r.update_data),
+            verdict: r.update_verdict ? JSON.parse(r.update_verdict) : null,
+            verdictError: r.update_verdict_error,
+          }
+        : null,
   };
 }
 
@@ -104,19 +121,25 @@ export function saveBrief(
     holdingsError: broker?.lastError ?? null,
     costUsd: result.costUsd,
   };
+  const values = [Date.now(), JSON.stringify(data), result.verdict ? JSON.stringify(result.verdict) : null, result.error];
+
+  // A pre-market prediction is what gets graded, so a regeneration after the open is kept beside it.
+  const existing = readBrief(date);
+  if (existing && !existing.data.analysis.marketOpen && analysis.marketOpen) {
+    db.prepare(
+      `UPDATE briefs SET update_created_at = ?, update_data = ?, update_verdict = ?, update_verdict_error = ?
+       WHERE brief_date = ?`,
+    ).run(...values, date);
+    return;
+  }
   db.prepare(
     `INSERT INTO briefs (brief_date, created_at, data, verdict, verdict_error, outcome)
      VALUES (?, ?, ?, ?, ?, NULL)
      ON CONFLICT (brief_date) DO UPDATE SET
        created_at = excluded.created_at, data = excluded.data, verdict = excluded.verdict,
-       verdict_error = excluded.verdict_error, outcome = NULL`,
-  ).run(
-    date,
-    Date.now(),
-    JSON.stringify(data),
-    result.verdict ? JSON.stringify(result.verdict) : null,
-    result.error,
-  );
+       verdict_error = excluded.verdict_error, outcome = NULL,
+       update_created_at = NULL, update_data = NULL, update_verdict = NULL, update_verdict_error = NULL`,
+  ).run(date, ...values);
 }
 
 /** Replaces only the verdict of a saved brief, e.g. after retrying a failed Claude call. */
@@ -267,7 +290,7 @@ function meanAbs(xs: number[]) {
 
 export function scorecard(briefs: Brief[]) {
   const graded = briefs.flatMap((b) =>
-    b.outcome && !b.outcome.closed && b.outcome.moodHit !== null ? [b.outcome] : [],
+    b.outcome && !b.outcome.closed && b.outcome.moodHit !== null && !b.data.analysis.marketOpen ? [b.outcome] : [],
   );
   const hits = graded.filter((o) => o.moodHit).length;
   const ranged = graded.filter((o) => o.closeInVixRange !== null);
@@ -283,10 +306,11 @@ export type GapEstimator = "rule" | "fitted" | "gift" | "zero" | "used";
 
 /** Everything the track record page shows, from every graded brief. */
 export function trackRecord(briefs: Brief[]) {
+  // Only predictions made before the open: a brief made after it has already seen the day.
   const days = briefs
-    .filter((b) => b.outcome && !b.outcome.closed)
+    .filter((b) => b.outcome && !b.outcome.closed && !b.data.analysis.marketOpen)
     .map((b) => ({ brief: b, outcome: b.outcome as Extract<Outcome, { closed: false }> }));
-  const withGap = days.filter((d) => d.outcome.openGapPct !== null && !d.brief.data.analysis.marketOpen);
+  const withGap = days.filter((d) => d.outcome.openGapPct !== null);
 
   const errors = (pick: (d: (typeof withGap)[number]) => number | null | undefined) => {
     const pairs = withGap.flatMap((d) => {

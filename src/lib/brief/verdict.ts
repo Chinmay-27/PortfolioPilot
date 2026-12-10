@@ -182,7 +182,7 @@ function buildPrompt(
       },
       globalCue: {
         lastUsSessionPct: round(analysis.globalCue.usSessionPct),
-        usFuturesSinceUsClosePct: round(analysis.globalCue.usFuturesPct),
+        usFuturesSinceUsClosePct: round(analysis.globalCue.usFuturesSinceClosePct ?? analysis.globalCue.usFuturesPct),
         asiaNowPct: round(analysis.globalCue.asiaAvgPct),
         asiaOpeningGapPct: round(analysis.globalCue.asiaOpenGapPct),
         asiaMarkets: analysis.globalCue.asiaMarkets,

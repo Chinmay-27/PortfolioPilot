@@ -41,6 +41,8 @@ export type AnalysisContext = {
   metals: MetalModels;
   overnight: OvernightMoves | null;
   gift: GiftNifty | null;
+  /** S&P futures since the last US cash close, measured from intraday prices. */
+  usFuturesSinceClosePct: number | null;
 };
 
 export type GapSource = "actual" | "gift" | "gift-direction" | "fitted" | "rule";
@@ -107,7 +109,8 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
   // The US cash session counts only if it finished after Nifty's last close.
   const usSessionPct = r.sp500 && nifty && r.sp500.asOf > nifty.asOf ? r.sp500.changePct : null;
   const globalCuePct = average([usFuturesPct, asiaAvgPct].filter((x): x is number => x !== null));
-  const fittedCuePct = average([usSessionPct, asiaOpenGapPct].filter((x): x is number => x !== null));
+  const usCuePct = usSessionPct !== null ? usSessionPct + (ctx.usFuturesSinceClosePct ?? 0) : null;
+  const fittedCuePct = average([usCuePct, asiaOpenGapPct].filter((x): x is number => x !== null));
 
   // Every estimator is kept so the track record can show which one actually works.
   const estimates = {
@@ -228,6 +231,7 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
     globalCue: {
       usFuturesPct,
       usSessionPct,
+      usFuturesSinceClosePct: usSessionPct !== null ? ctx.usFuturesSinceClosePct : null,
       asiaAvgPct,
       asiaOpenGapPct,
       asiaMarkets: asiaToday.map((x) => x.label),

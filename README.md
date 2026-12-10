@@ -45,12 +45,12 @@ The **Brief** page builds a pre-market outlook for a long-term investor: Nifty's
 1. **Data** (`src/lib/brief/market.ts`, `news.ts`): global indices, US futures, Asia, India VIX, rupee, crude, gold/silver from Yahoo Finance; headlines from Economic Times and Mint RSS.
 2. **Rules** (`analysis.ts`): range = ±1 day of India VIX; trend vs 50/200-day averages; expected move per holding. The opening gap comes from, in order:
    - **GIFT Nifty** as reported in the pre-market headlines (`gift.ts`). There's no free GIFT Nifty feed, so its move is read from the news text; a direction without a number overrules overseas cues that point the other way.
-   - A **fitted factor** × average(last US session, Asia's opening gap), refitted weekly on 2 years of history by minimising the average miss (`calibration.ts`). Overseas cues explain little of Nifty's open, so the factor is small (about 0.3) and the brief shows its typical miss next to "always guess flat".
+   - A **fitted factor** × average(last US session plus S&P futures since its close, Asia's opening gap), refitted weekly on 2 years of history by minimising the average miss (`calibration.ts`). Overseas cues explain little of Nifty's open, so the factor is small (about 0.3) and the brief shows its typical miss next to "always guess flat".
    - The old 0.5 × average(US futures, Asia now) rule, as a fallback. All three are saved so the track record can compare them.
    - Gold and silver ETFs: the metal's move in rupees **since the last Indian close**, scaled by how much the ETF has followed it over the last 60 days.
    - Stocks: the Nifty estimate × the stock's measured sensitivity, with a range of ±1 day of its unexplained volatility, flagged when it's in the day's news.
 3. **Verdict** (`verdict.ts`): your local Claude Code (`claude -p --safe-mode`, no tools) turns those numbers into a structured call. No API key needed — it uses your Claude login. If it fails, the brief still saves the numbers.
-4. **Scoring** (`store.ts`): after each close, the call is graded against Nifty's actual move, and each holding's predicted move against its actual one. `/brief/track` shows hit rates, which opening estimate misses least, and accuracy per holding.
+4. **Scoring** (`store.ts`): after each close, the call is graded against Nifty's actual move, and each holding's predicted move against its actual one. Only predictions made before the open are graded: regenerating after the open saves a separate update beside the pre-market brief, and a brief first made after the open isn't counted. `/brief/track` shows hit rates, which opening estimate misses least, and accuracy per holding.
 
 The brief also warns when holdings haven't synced from Groww since the previous close, since it may then be using out-of-date holdings.
 

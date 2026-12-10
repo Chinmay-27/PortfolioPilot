@@ -119,14 +119,19 @@ const SCHEMA = `
     cost_usd     REAL
   );
 
-  -- One pre-market brief per IST date; regenerating replaces it.
+  -- One brief per IST date. Regenerating before the open replaces it; after the open, the
+  -- pre-market prediction is kept for grading and the new one is stored as the day's update.
   CREATE TABLE IF NOT EXISTS briefs (
     brief_date    TEXT PRIMARY KEY,           -- YYYY-MM-DD (IST)
     created_at    INTEGER NOT NULL,           -- epoch ms
     data          TEXT NOT NULL,              -- JSON: computed analysis, market readings, headlines
     verdict       TEXT,                       -- JSON from Claude, NULL if that step failed
     verdict_error TEXT,
-    outcome       TEXT                        -- JSON: how the day actually went, once it has closed
+    outcome       TEXT,                       -- JSON: how the day actually went, once it has closed
+    update_created_at    INTEGER,             -- same four fields for the latest after-open regeneration
+    update_data          TEXT,
+    update_verdict       TEXT,
+    update_verdict_error TEXT
   );
 
   -- Models fitted on market history (gap factor, metal ETF sensitivity), refitted periodically.
@@ -148,6 +153,15 @@ function open() {
   const db = new DatabaseSync(DB_PATH);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec(SCHEMA);
+  // Columns added after a table was first created.
+  const addColumn = (table: string, column: string, type: string) => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  addColumn("briefs", "update_created_at", "INTEGER");
+  addColumn("briefs", "update_data", "TEXT");
+  addColumn("briefs", "update_verdict", "TEXT");
+  addColumn("briefs", "update_verdict_error", "TEXT");
   return db;
 }
 
