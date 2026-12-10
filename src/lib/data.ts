@@ -75,35 +75,12 @@ export function readHoldingRefs() {
   return readOpenSymbols().map((symbol) => ({ symbol, name: names[symbol] ?? null }));
 }
 
-/** Symbols that appear in transactions or the broker snapshot. */
-export function readKnownSymbols() {
-  const traded = db.prepare("SELECT DISTINCT symbol FROM transactions").all() as { symbol: string }[];
-  const held = usingBroker() ? readBrokerHoldings().map((h) => h.symbol) : [];
-  return [...new Set([...traded.map((r) => r.symbol), ...held])].sort();
-}
-
 export function todayIso() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
 function xirrOrNull(flows: Cashflow[]) {
   return spanDays(flows) >= MIN_XIRR_DAYS ? xirr(flows) : null;
-}
-
-export async function getTransactions() {
-  await io();
-  return { transactions: readTransactions(), names: companyNames() };
-}
-
-export async function getDividends() {
-  await io();
-  return { dividends: readDividends(), names: companyNames() };
-}
-
-/** Symbols for form suggestions. */
-export async function getKnownSymbols() {
-  await io();
-  return readKnownSymbols();
 }
 
 function companyNames() {

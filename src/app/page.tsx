@@ -61,9 +61,8 @@ async function Dashboard() {
       <div className="card flex flex-col items-center gap-3 px-6 py-16 text-center">
         <h2 className="text-lg font-semibold">No holdings yet</h2>
         <p className="max-w-sm text-sm text-zinc-500 dark:text-zinc-400">
-          Add your first buy transaction to see live value, P&amp;L and XIRR here.
+          Add your Groww API key and secret to <code>.env</code> to sync your holdings.
         </p>
-        <Link href="/transactions" className="btn mt-2">Add a transaction</Link>
       </div>
     );
   }
@@ -234,7 +233,7 @@ function HoldingsTable({
                 <td className="td">{h.dividends ? money(h.dividends) : DASH}</td>
                 <td
                   className={`td ${tone(h.xirr)}`}
-                  title={h.hasHistory ? undefined : "Add this stock's trades to calculate XIRR"}
+                  title={h.hasHistory ? undefined : "No trade history for this stock, so XIRR can't be calculated"}
                 >
                   {percent(h.xirr)}
                 </td>
@@ -252,10 +251,7 @@ function HoldingsTable({
           ? "Quantity and average cost as reported by Groww."
           : "Cost basis uses FIFO and includes brokerage/taxes."}{" "}
         {missingHistory ? (
-          <>
-            XIRR needs the dated trades behind each holding — add them on the{" "}
-            <Link href="/transactions" className="underline">Transactions</Link> page.
-          </>
+          "XIRR needs the dated trades behind each holding, which Groww's API doesn't provide."
         ) : (
           "XIRR is shown once a position is at least 30 days old."
         )}{" "}
