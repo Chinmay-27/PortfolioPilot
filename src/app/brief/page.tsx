@@ -327,7 +327,7 @@ function BriefBody({ brief }: { brief: Brief }) {
                   const result = gradedBySymbol.get(h.symbol);
                   return (
                     <tr key={h.symbol} className="align-top">
-                      <td className="td text-left">
+                      <td className="td min-w-36 max-w-52 text-left whitespace-normal">
                         <div className="font-medium">{splitSymbol(h.symbol).ticker}</div>
                         <div className="text-xs text-zinc-500 dark:text-zinc-400">{h.driverLabel}</div>
                       </td>
@@ -355,7 +355,7 @@ function BriefBody({ brief }: { brief: Brief }) {
                       <td className="td text-left whitespace-normal">
                         <BriefSignal rules={brief.data.signals?.[h.symbol]} call={call} />
                       </td>
-                      <td className="td max-w-80 text-left whitespace-normal">
+                      <td className="td min-w-52 max-w-80 text-left whitespace-normal">
                         {call ? (
                           <>
                             <span className={tone(call.outlook === "up" ? 1 : call.outlook === "down" ? -1 : 0)}>
