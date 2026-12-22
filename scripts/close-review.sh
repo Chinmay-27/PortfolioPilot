@@ -8,18 +8,11 @@ LOG_DIR="$APP_DIR/data/logs"
 PORT=3000
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 source "$APP_DIR/scripts/ensure-server.sh"
+source "$APP_DIR/scripts/notify.sh"
 
 mkdir -p "$LOG_DIR"
 exec >>"$LOG_DIR/review.log" 2>&1
 echo "=== $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M:%S IST') close review"
-
-notify() {
-  /usr/bin/osascript - "$1" "$2" <<'APPLESCRIPT'
-on run argv
-  display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"
-end run
-APPLESCRIPT
-}
 
 TOKEN=$(grep -E '^BRIEF_TRIGGER_TOKEN=' "$APP_DIR/.env" | cut -d= -f2-)
 if [[ -z "$TOKEN" ]]; then

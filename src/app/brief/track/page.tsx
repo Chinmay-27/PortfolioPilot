@@ -168,7 +168,9 @@ async function TrackView() {
                     </td>
                     <td className="td text-right"><Mark hit={o.closeInVixRange} /></td>
                     <td className="td text-right">
-                      {o.portfolio ? `${pctPoints(o.portfolio.estPct)} / ${pctPoints(o.portfolio.actualPct)}` : DASH}
+                      {o.portfolio
+                        ? `${pctPoints(o.portfolio.estPct)} / ${pctPoints(o.portfolio.gradedPct !== undefined ? o.portfolio.gradedPct : o.portfolio.actualPct)}`
+                        : DASH}
                     </td>
                     <td className="td text-right">
                       {calls.length ? `${calls.filter((h) => h.outlookHit).length} of ${calls.length}` : DASH}

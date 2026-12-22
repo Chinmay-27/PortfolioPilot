@@ -4,7 +4,8 @@ import { generateBrief, retryBriefVerdict } from "@/app/actions";
 import { LongActionButton } from "@/components/long-action-button";
 import { getBriefPage } from "@/lib/brief";
 import type { Brief } from "@/lib/brief/store";
-import { FLAT_BAND_PCT } from "@/lib/brief/store";
+import { FLAT_BAND_PCT, gradedPct, madeBeforeCues } from "@/lib/brief/store";
+import { predictionBasis } from "@/lib/brief/analysis";
 import type { Mood, Verdict } from "@/lib/brief/verdict";
 import { HORIZON_DAYS, signalLabel, type HoldingSignal } from "@/lib/signals";
 import { SignalBadge } from "@/components/signal-badge";
@@ -33,7 +34,7 @@ export default function BriefPage({ searchParams }: PageProps<"/brief">) {
 async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["searchParams"] }) {
   const { date, view } = await searchParams;
   const requested = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
-  const { today, brief: saved, history, scorecard } = await getBriefPage(requested);
+  const { today, beforeOpen, brief: saved, history, scorecard } = await getBriefPage(requested);
   const shownDate = requested ?? today;
   const isToday = shownDate === today;
   // After-open regenerations are shown by default; the pre-market prediction stays one click away.
@@ -74,6 +75,14 @@ async function BriefView({ searchParams }: { searchParams: PageProps<"/brief">["
             </div>
           )}
         </div>
+
+        {saved && madeBeforeCues(saved) && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            Made at {timeIst(saved.createdAt)}, before Asian markets opened and pre-market news such as GIFT Nifty was
+            out, so it rests on the previous night&apos;s overseas cues.
+            {isToday && beforeOpen && " The scheduled morning run replaces it with one made from the morning's data."}
+          </p>
+        )}
 
         {saved?.update && (
           <p className="rounded-lg border border-zinc-200 px-4 py-2 text-sm text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
@@ -194,7 +203,15 @@ function BriefBody({ brief }: { brief: Brief }) {
           {brief.outcome.portfolio && (
             <span>
               Portfolio <span className={tone(brief.outcome.portfolio.actualPct)}>{pctPoints(brief.outcome.portfolio.actualPct)}</span>{" "}
-              <span className="text-zinc-500 dark:text-zinc-400">(estimated {pctPoints(brief.outcome.portfolio.estPct)})</span>
+              <span className="text-zinc-500 dark:text-zinc-400">
+                (estimated {pctPoints(brief.outcome.portfolio.estPct)}
+                {brief.outcome.portfolio.gradedPct !== undefined && (
+                  <span title="Index ETFs at their index's official open, stocks at 09:20, and gold and silver at the close: what each estimate predicts">
+                    , graded against {pctPoints(brief.outcome.portfolio.gradedPct)}
+                  </span>
+                )}
+                )
+              </span>
             </span>
           )}
         </div>
@@ -335,18 +352,33 @@ function BriefBody({ brief }: { brief: Brief }) {
                       <td className={`td text-right ${tone(h.estPct)}`}>
                         {pctPoints(h.estPct)}
                         {h.estRange && (
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400" title="Typical range once its own news is allowed for (1 standard deviation)">
+                          <div
+                            className="text-[11px] text-zinc-500 dark:text-zinc-400"
+                            title={
+                              h.driver === "stock"
+                                ? "Typical range once its own news is allowed for (1 standard deviation)"
+                                : "Typical range once the metal's moves during Indian hours are allowed for (1 standard deviation)"
+                            }
+                          >
                             {h.estRange.low.toFixed(1)} to {h.estRange.high.toFixed(1)}%
+                          </div>
+                        )}
+                        {!analysis.marketOpen && (
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {predictionBasis(h.driver) === "open" ? "at the open" : "by the close"}
                           </div>
                         )}
                       </td>
                       {graded && (
-                        <td className={`td text-right ${tone(result?.actualPct)}`}>
-                          {pctPoints(result?.actualPct)}
+                        <td className={`td text-right ${tone(result && gradedPct(result))}`}>
+                          {pctPoints(result && gradedPct(result))}
                           {result?.outlookHit != null && (
                             <span className={`ml-1 ${result.outlookHit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
                               {result.outlookHit ? "✓" : "✗"}
                             </span>
+                          )}
+                          {result?.basis === "open" && (
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">close {pctPoints(result.actualPct)}</div>
                           )}
                         </td>
                       )}

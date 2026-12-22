@@ -37,6 +37,11 @@ export type MetalModel = {
   fitted: boolean;
   days: number;
   correlation: number | null;
+  /**
+   * How far the ETF typically ends from beta × the overnight move (1 standard deviation, %).
+   * Mostly the metal moving again during Indian hours, which the overnight move doesn't predict.
+   */
+  spreadPct?: number | null;
 };
 
 export type MetalModels = { gold: MetalModel; silver: MetalModel };
@@ -215,21 +220,24 @@ async function fitMetal(metalSymbol: string, etfSymbol: string): Promise<MetalMo
     const prev = etf[i - 1];
     const day = etf[i];
     if (utcMs(prev.date, 0, 0) < metal[0].t) continue;
-    const atClose = priceAt(metal, utcMs(prev.date, 10, 0));
-    const atBrief = priceAt(metal, utcMs(day.date, 2, 50));
+    const atClose = knownAt(metal, utcMs(prev.date, 10, 0), HOUR_MS);
+    const atBrief = knownAt(metal, utcMs(day.date, 2, 50), HOUR_MS);
     if (atClose === null || atBrief === null) continue;
     x.push((atBrief / atClose - 1) * 100);
     y.push((day.close / prev.close - 1) * 100);
   }
   if (x.length < 25) return null;
   const { slope, correlation } = slopeAndCorr(x, y);
-  return { beta: Math.max(0, Math.min(1.2, slope)), fitted: true, days: x.length, correlation };
+  const beta = Math.max(0, Math.min(1.2, slope));
+  const spreadPct = Math.sqrt(mean(x.map((xi, i) => (y[i] - beta * xi) ** 2)));
+  return { beta, fitted: true, days: x.length, correlation, spreadPct };
 }
 
 export async function getMetalModels(): Promise<MetalModels> {
+  // v2: measured only from prices known by brief time, and with the typical spread.
   const [gold, silver] = await Promise.all([
-    cached("metal:gold", () => fitMetal("GC=F", "GOLDBEES.NS"), DEFAULT_METAL),
-    cached("metal:silver", () => fitMetal("SI=F", "SILVERBEES.NS"), DEFAULT_METAL),
+    cached("metal:gold:v2", () => fitMetal("GC=F", "GOLDBEES.NS"), DEFAULT_METAL),
+    cached("metal:silver:v2", () => fitMetal("SI=F", "SILVERBEES.NS"), DEFAULT_METAL),
   ]);
   return { gold, silver };
 }
