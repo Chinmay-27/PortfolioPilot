@@ -2,6 +2,7 @@
 # Installs (or updates) PortfolioPilot's launchd jobs for this user:
 #   com.portfoliopilot.server        production server on :3000, restarted if it stops
 #   com.portfoliopilot.morning-brief brief on weekdays at 08:20, rechecked at 08:35, 08:50, 09:05
+#   com.portfoliopilot.groww-reminder notification on weekdays at 07:45 if Groww needs today's approval
 #   com.portfoliopilot.close-review  grading + notification on weekdays at 16:05
 # Times are the Mac's local time (IST here). Safe to re-run.
 
@@ -65,6 +66,10 @@ write_job com.portfoliopilot.server "	<key>ProgramArguments</key>
 write_job com.portfoliopilot.morning-brief "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/morning-brief.sh</string></array>
 $(weekday_at 8:20 8:35 8:50 9:05)"
+
+write_job com.portfoliopilot.groww-reminder "	<key>ProgramArguments</key>
+	<array><string>$APP_DIR/scripts/groww-reminder.sh</string></array>
+$(weekday_at 7:45)"
 
 write_job com.portfoliopilot.close-review "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/close-review.sh</string></array>

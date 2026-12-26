@@ -95,6 +95,7 @@ scripts/install-jobs.sh
 | --- | --- | --- |
 | `com.portfoliopilot.server` | Always | Serves the app at http://localhost:3000, reachable only from this Mac, and restarts it if it stops |
 | `com.portfoliopilot.morning-brief` | Weekdays 08:20, rechecked 08:35, 08:50 and 09:05; skipped on NSE holidays | Generates the brief. A recheck finishes anything an earlier run left undone and replaces a brief made overnight; a notification follows if it still isn't complete |
+| `com.portfoliopilot.groww-reminder` | Weekdays 07:45 | Tries a Groww sync and shows a notification if today's API access still needs approving, so the 08:20 brief uses fresh holdings |
 | `com.portfoliopilot.close-review` | Weekdays 16:05 | Grades the day and shows a macOS notification |
 
 After changing code, run `scripts/rebuild.sh`. Logs are in `data/logs/`.
@@ -119,7 +120,7 @@ Settings go in `.env`, which is git-ignored.
 | `src/lib/brief/` | The morning brief: data collection, models, GIFT Nifty parsing, the Claude verdict, storage and grading |
 | `src/lib/insights/` | Driver models per holding, and the research agent for unusual days |
 | `src/lib/allocation.ts` | Target mix, splitting new money, rupee exposure |
-| `src/lib/signals.ts` | Rules-based Buy more / Hold / Sell signals, shown only when a 5-year backtest beat holding |
+| `src/lib/signals.ts` | Rules-based Buy more / Hold / Sell signals, shown only when a backtest on separate periods clearly backs them (after costs, for Sell) |
 | `src/lib/events.ts` | Event discovery with Claude Code and web search |
 | `src/lib/groww.ts` | Groww sync: token caching and the holdings snapshot |
 | `src/lib/claude.ts` | Runs `claude -p` headless with a JSON schema; Groww credentials are never passed to it |

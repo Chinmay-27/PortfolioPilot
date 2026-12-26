@@ -21,6 +21,7 @@ This guide covers how to use PortfolioPilot day to day: what each page tells you
 | Time (IST) | What happens | What you do |
 | --- | --- | --- |
 | 06:00 | Groww's API session expires | Approve API access at [groww.in/trade-api/api-keys](https://groww.in/trade-api/api-keys). One click, once a day |
+| 07:45 | On weekdays the app tries a Groww sync; if today's access isn't approved yet, a notification says so | If notified, approve it before 08:20 so the brief uses fresh holdings |
 | 08:20 | The morning brief is generated, then rechecked at 08:35, 08:50 and 09:05 if anything failed | Open **Brief** before the market opens |
 | 09:15 | NSE opens | Nothing, unless the brief says action is needed |
 | 16:05 | The day is graded and a macOS notification shows the result | Glance at the notification, or open **Brief → Track record** |
@@ -147,7 +148,7 @@ For each holding, Insights shows:
 
 Each holding gets **Buy more**, **Hold** or **Sell**, based on trend and momentum rules over a 20-trading-day horizon.
 
-- **Only shown when backtested.** A signal is shown only if a 5-year backtest of those rules on that holding beat simply holding it. Otherwise the signal is *Hold*, with the reason.
+- **Only shown when the history clearly backs it.** The rules are backtested on up to 5 years of that holding's prices, on separate 20-day periods (so one long move isn't counted twenty times), leaving out the current run of the same signal (which would grade itself). *Buy more* must beat buying on any day, and *Sell* must fall by more than the 0.5% cost of selling and buying back, both by a clear statistical margin (t ≥ 2) over at least 15 periods. Otherwise the signal is *Hold*, with the reason. Expect *Hold* most of the time: that's the honest answer when the rules have no clear edge.
 - **Capped weight.** *Buy more* is never shown for a holding that's already over 25% of the portfolio.
 - **News can override it.** The brief may downgrade a signal to *Hold* when the news argues against acting.
 

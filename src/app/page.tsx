@@ -347,8 +347,9 @@ function HoldingsTable({
         ) : (
           "XIRR is shown once a position is at least 30 days old."
         )}{" "}
-        Signals use trend and momentum rules, and only show Buy or Sell when that signal beat simply holding on the
-        holding&apos;s own past {HORIZON_DAYS}-day returns; hover for the evidence. They are mechanical, not advice.
+        Signals use trend and momentum rules, and only show Buy or Sell when the holding&apos;s own history clearly backs
+        that signal over separate {HORIZON_DAYS}-day periods (a Sell must also cover the cost of selling and buying back);
+        otherwise they show Hold. Hover for the evidence. They are mechanical, not advice.
       </p>
     </section>
   );

@@ -16,7 +16,8 @@ const MIN_BARS = 252;
 
 export type Factor = { label: string; points: number };
 
-export type Stats = { days: number; positivePct: number; avgReturnPct: number };
+/** Outcomes over separate (non-overlapping) 20-day periods. `days` counts those periods. */
+export type Stats = { days: number; positivePct: number; avgReturnPct: number; sdPct?: number };
 
 export type SignalResult = {
   symbol: string;
@@ -32,11 +33,29 @@ export type SignalResult = {
     sixMonthPct: number;
     fromHighPct: number;
   };
-  backtest: { years: number; base: Stats; bySignal: Partial<Record<Signal, Stats>> };
+  backtest: {
+    years: number;
+    base: Stats;
+    bySignal: Partial<Record<Signal, Stats>>;
+    /** 2 = separate 20-day periods, current streak left out. Older cached results lack it. */
+    method?: number;
+    /** First day of the current run of this signal, which the backtest leaves out. */
+    streakFrom?: string;
+  };
+  /** The series the rules ran on when the holding's own history is unreliable (e.g. an index for an ETF). */
+  basedOn?: string;
 };
 
-/** Past instances needed before a Buy or Sell signal is trusted. */
-const MIN_EVIDENCE_DAYS = 60;
+const BACKTEST_METHOD = 2;
+/** Separate past 20-day periods needed before a Buy or Sell signal is trusted. */
+const MIN_EVIDENCE_PERIODS = 15;
+/**
+ * Cost of acting on a Sell and later buying back, in percent: brokerage, STT, stamp duty and the
+ * bid-ask spread on both trades. Capital-gains tax isn't included, so a real Sell costs more.
+ */
+export const ROUND_TRIP_COST_PCT = 0.5;
+/** How clear the edge must be: a t-statistic of 2 is roughly 95% confidence it isn't chance. */
+const MIN_T = 2;
 
 /** The signal shown to the user, after the evidence check and concentration cap. */
 export type HoldingSignal = {
@@ -49,25 +68,36 @@ export type HoldingSignal = {
 const LABEL: Record<Signal, string> = { BUY_MORE: "Buy more", HOLD: "Hold", SELL: "Sell" };
 
 /**
- * A Buy (Sell) is only shown if, on this holding's own history, the same signal was
- * followed by better (worse) 20-day returns than an average day, on both win rate and
- * average return, across enough instances.
+ * A Buy or Sell is shown only if this holding's own history clearly backs it, measured on
+ * separate 20-day periods and leaving out the current streak (which would grade itself):
+ * - Buy more: returns after the signal beat returns after any day, with t ≥ 2.
+ * - Sell: returns after the signal were below minus the round-trip cost, with t ≥ 2, so
+ *   selling and buying back would have paid for itself.
  */
 export function hasEvidence(result: SignalResult) {
+  if (result.signal === "HOLD") return { ok: true, why: null };
   const s = result.backtest.bySignal[result.signal];
   const base = result.backtest.base;
-  if (result.signal === "HOLD") return { ok: true, why: null };
-  if (!s || s.days < MIN_EVIDENCE_DAYS) {
-    return { ok: false, why: `Only ${s?.days ?? 0} past instances of this signal, too few to trust` };
+  if (result.backtest.method !== BACKTEST_METHOD || base.sdPct == null) {
+    return { ok: false, why: "Evidence needs recalculating" };
   }
-  const better = s.avgReturnPct > base.avgReturnPct && s.positivePct > base.positivePct;
-  const worse = s.avgReturnPct < base.avgReturnPct && s.positivePct < base.positivePct;
-  const ok = result.signal === "BUY_MORE" ? better : worse;
+  if (!s || s.sdPct == null || s.days < MIN_EVIDENCE_PERIODS) {
+    return {
+      ok: false,
+      why: `Only ${s?.days ?? 0} separate past ${HORIZON_DAYS}-day periods with this signal (needs ${MIN_EVIDENCE_PERIODS}), too few to trust`,
+    };
+  }
+  const t =
+    result.signal === "BUY_MORE"
+      ? (s.avgReturnPct - base.avgReturnPct) / Math.sqrt(s.sdPct ** 2 / s.days + base.sdPct ** 2 / base.days)
+      : -(s.avgReturnPct + ROUND_TRIP_COST_PCT) / (s.sdPct / Math.sqrt(s.days));
+  if (t >= MIN_T) return { ok: true, why: null };
   return {
-    ok,
-    why: ok
-      ? null
-      : `Rules say ${LABEL[result.signal]}, but on this holding's history that signal didn't beat simply holding`,
+    ok: false,
+    why:
+      result.signal === "BUY_MORE"
+        ? `Rules say Buy more, but on this holding's history the edge over buying on any day was too small to rely on`
+        : `Rules say Sell, but on this holding's history the drop after the signal wasn't reliably bigger than the ${ROUND_TRIP_COST_PCT}% cost of selling and buying back`,
   };
 }
 
@@ -150,15 +180,18 @@ function scoreAt(
 }
 
 function stats(returns: number[]): Stats {
+  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const variance = returns.length > 1 ? returns.reduce((s, r) => s + (r - mean) ** 2, 0) / (returns.length - 1) : 0;
   return {
     days: returns.length,
     positivePct: (returns.filter((r) => r > 0).length / returns.length) * 100,
-    avgReturnPct: (returns.reduce((s, r) => s + r, 0) / returns.length) * 100,
+    avgReturnPct: mean * 100,
+    sdPct: Math.sqrt(variance) * 100,
   };
 }
 
 /** Pure: computes today's signal and the backtest from daily bars. Null if history is too short. */
-export function computeSignal(symbol: string, bars: Bar[]): SignalResult | null {
+export function computeSignal(symbol: string, bars: Bar[], basedOn?: string): SignalResult | null {
   if (bars.length < MIN_BARS) return null;
   const closes = bars.map((b) => b.close);
   const d50 = sma(closes, 50);
@@ -166,29 +199,39 @@ export function computeSignal(symbol: string, bars: Bar[]): SignalResult | null 
   const r14 = rsi(closes);
   const high = rollingMax(closes, 252);
   const first = 199;
-
-  // Point-in-time backtest: each day's signal uses only data up to that day.
-  const all: number[] = [];
-  const by: Record<Signal, number[]> = { BUY_MORE: [], HOLD: [], SELL: [] };
-  for (let i = first; i + HORIZON_DAYS < closes.length; i++) {
-    const fwd = closes[i + HORIZON_DAYS] / closes[i] - 1;
-    all.push(fwd);
-    by[scoreAt(i, closes, d50, d200, r14, high).signal].push(fwd);
-  }
-
   const last = closes.length - 1;
   const now = scoreAt(last, closes, d50, d200, r14, high);
+  const signals = closes.map((_, i) => (i >= first ? scoreAt(i, closes, d50, d200, r14, high).signal : null));
+
+  // The current run of today's signal: its outcomes are still unfolding and would grade the
+  // signal on itself, so no backtest period may overlap it.
+  let streakStart = last;
+  while (streakStart > first && signals[streakStart - 1] === now.signal) streakStart--;
+
+  // Point-in-time backtest on separate 20-day periods: each day's signal uses only data up to
+  // that day, and periods don't overlap, so one long move isn't counted twenty times.
+  const all: number[] = [];
+  const by: Record<Signal, number[]> = { BUY_MORE: [], HOLD: [], SELL: [] };
+  for (let i = first; i + HORIZON_DAYS < streakStart; i += HORIZON_DAYS) {
+    const fwd = closes[i + HORIZON_DAYS] / closes[i] - 1;
+    all.push(fwd);
+    by[signals[i]!].push(fwd);
+  }
+
   return {
     symbol,
     asOf: bars[last].date,
     ...now,
     backtest: {
       years: Number(((closes.length - first) / 252).toFixed(1)),
-      base: stats(all),
+      base: all.length ? stats(all) : { days: 0, positivePct: 0, avgReturnPct: 0, sdPct: 0 },
       bySignal: Object.fromEntries(
         (Object.keys(by) as Signal[]).filter((s) => by[s].length > 0).map((s) => [s, stats(by[s])]),
       ),
+      method: BACKTEST_METHOD,
+      streakFrom: bars[streakStart].date,
     },
+    ...(basedOn ? { basedOn } : {}),
   };
 }
 
@@ -218,10 +261,12 @@ async function signalFor(symbol: string, today: string): Promise<SignalResult | 
   const cached = db.prepare("SELECT * FROM signals WHERE symbol = ?").get(symbol) as
     | { computed_date: string; data: string }
     | undefined;
-  if (cached?.computed_date === today) return JSON.parse(cached.data);
+  const fresh = cached?.computed_date === today ? (JSON.parse(cached.data) as SignalResult) : null;
+  if (fresh?.backtest.method === BACKTEST_METHOD) return fresh;
 
-  const bars = await fetchHistory(historySymbol(symbol), "5y");
-  const result = bars ? computeSignal(symbol, bars) : null;
+  const source = historySymbol(symbol);
+  const bars = await fetchHistory(source, "5y");
+  const result = bars ? computeSignal(symbol, bars, source !== symbol ? source : undefined) : null;
   if (!result) return cached ? JSON.parse(cached.data) : null;
 
   db.prepare(
