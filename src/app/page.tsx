@@ -8,29 +8,35 @@ import { EventList, eventDay } from "@/components/event-list";
 import { GROWW_APPROVE_URL } from "@/lib/groww";
 import { getSignals, HORIZON_DAYS, type HoldingSignal } from "@/lib/signals";
 import { SignalBadge } from "@/components/signal-badge";
-import { DASH, money, percent, quantity, signedMoney, splitSymbol, tone } from "@/lib/format";
+import { DASH, date as formatDate, money, percent, quantity, signedMoney, splitSymbol, tone } from "@/lib/format";
+import { BUCKETS, bucketOf, hasSavedTargets, readTargets } from "@/lib/allocation";
+import { getTrend, TREND_RANGES, type TrendRange } from "@/lib/history";
+import { TrendChart } from "@/components/trend-chart";
+import { AllocationRing, type Slice } from "@/components/allocation-ring";
+import { WeightColumns } from "@/components/weight-columns";
+import { Amount, DeltaChip } from "@/components/figures";
 
-export default function DashboardPage() {
+export default function DashboardPage({ searchParams }: PageProps<"/">) {
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Live prices from Yahoo Finance (NSE/BSE, may be delayed).
-          </p>
+          <h1 className="text-3xl font-medium tracking-tight text-zinc-50">Dashboard</h1>
+          <p className="mt-1.5 text-sm text-zinc-500">Live prices from Yahoo Finance (NSE/BSE, may be delayed).</p>
         </div>
         <RefreshButton />
       </div>
       <Suspense fallback={<DashboardSkeleton />}>
-        <Dashboard />
+        <Dashboard searchParams={searchParams} />
       </Suspense>
     </div>
   );
 }
 
-async function Dashboard() {
-  const { holdings, closed, summary, broker, pricesUpdatedAt, anyStale } = await getPortfolio();
+async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
+  const { range: rangeParam } = await searchParams;
+  const range: TrendRange = typeof rangeParam === "string" && rangeParam in TREND_RANGES ? (rangeParam as TrendRange) : "3M";
+  const { holdings, closed, summary, broker, pricesAsOf, lastSessionDate, anyStale } = await getPortfolio();
   const signals = await getSignals(holdings);
   const today = todayIso();
   const events = readUpcomingEvents(undefined, today);
@@ -44,6 +50,15 @@ async function Dashboard() {
     }),
   );
   const soon = events.filter((e) => e.importance !== "low" && e.date <= addDays(today, 14)).slice(0, 5);
+  const dayLabel = !lastSessionDate || lastSessionDate === today ? "Today's change" : `Change on ${formatDate(lastSessionDate)}`;
+  const targets = hasSavedTargets() ? readTargets() : null;
+  const slices: Slice[] = BUCKETS.map((b, i) => ({
+    key: b.key,
+    label: b.label,
+    valueRs: holdings.reduce((s, h) => s + (bucketOf(h.symbol, h.name) === b.key ? (h.value ?? 0) : 0), 0),
+    targetPct: targets?.[b.key] ?? null,
+    color: `var(--color-chart-${i + 1})`,
+  }));
   const syncStatus = broker && <BrokerStatus broker={broker} />;
 
   if (holdings.length === 0 && closed.length === 0) {
@@ -70,8 +85,53 @@ async function Dashboard() {
   return (
     <>
       {syncStatus}
+      <section className="grid gap-6 lg:grid-cols-3">
+        <div className="card min-w-0 p-6 lg:col-span-2">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="text-sm text-zinc-400">Portfolio value</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-3">
+                <span className="text-5xl font-medium tracking-tight text-zinc-50">
+                  <Amount value={summary.currentValue} />
+                </span>
+                <DeltaChip value={summary.unrealizedPct} title="Unrealised gain on what you invested" />
+              </div>
+              <p className="mt-2 text-sm text-zinc-500">
+                Invested <Amount value={summary.invested} /> ·{" "}
+                <span className={tone(summary.dayChange)}>{signedMoney(summary.dayChange)}</span>{" "}
+                {!lastSessionDate || lastSessionDate === today ? "today" : `on ${formatDate(lastSessionDate)}`}
+              </p>
+            </div>
+            <nav aria-label="Period" className="segmented">
+              {(Object.keys(TREND_RANGES) as TrendRange[]).map((r) => (
+                <Link
+                  key={r}
+                  href={r === "3M" ? "/" : `/?range=${r}`}
+                  scroll={false}
+                  aria-current={r === range ? "page" : undefined}
+                  className={`segment ${r === range ? "segment-active" : ""}`}
+                >
+                  {r}
+                </Link>
+              ))}
+            </nav>
+          </div>
+          <div className="mt-6">
+            <Suspense fallback={<div className="h-[284px] animate-pulse rounded-2xl bg-zinc-800/40" />}>
+              <TrendPanel holdings={holdings} range={range} />
+            </Suspense>
+          </div>
+        </div>
+
+        <div className="card p-6">
+          <h2 className="panel-title">Allocation</h2>
+          <p className="mt-1 mb-6 text-sm text-zinc-500">By bucket, at current prices</p>
+          <AllocationRing slices={slices} />
+        </div>
+      </section>
+
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Current value" value={money(summary.currentValue)} sub={`Invested ${money(summary.invested)}`} />
+        <Stat label="Invested" value={money(summary.invested)} sub={`${holdings.length} holdings`} />
         <Stat
           label="Unrealised P&L"
           value={signedMoney(summary.unrealized)}
@@ -79,7 +139,7 @@ async function Dashboard() {
           toneOf={summary.unrealized}
         />
         <Stat
-          label="Today's change"
+          label={dayLabel}
           value={signedMoney(summary.dayChange)}
           sub={percent(summary.dayChangePct)}
           toneOf={summary.dayChange}
@@ -105,20 +165,37 @@ async function Dashboard() {
           toneOf={summary.totalReturn}
           small
         />
-        <Stat label="Holdings" value={String(holdings.length)} sub={pricesUpdatedAt ? `Prices as of ${timeIst(pricesUpdatedAt)}` : undefined} small />
+        <Stat label="Prices" value={pricesAsOf ? whenIst(pricesAsOf, today) : DASH} sub="Last traded" small />
       </section>
 
-      {soon.length > 0 && (
-        <section>
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">Coming up · next 2 weeks</h2>
-            <Link href="/events" className="text-xs text-zinc-500 underline dark:text-zinc-400">All events</Link>
+      <section className="grid gap-6 lg:grid-cols-3">
+        {holdings.length > 0 && (
+          <div className="card min-w-0 p-6 lg:col-span-2">
+            <h2 className="panel-title">Weight by holding</h2>
+            <p className="mt-1 mb-8 text-sm text-zinc-500">Share of the portfolio at current prices</p>
+            <WeightColumns
+              columns={[...holdings]
+                .filter((h) => h.value !== null)
+                .sort((a, b) => b.value! - a.value!)
+                .map((h) => ({ key: h.symbol, label: splitSymbol(h.symbol).ticker, valueRs: h.value!, weightPct: h.weight * 100 }))}
+            />
           </div>
-          <div className="card">
-            <EventList events={soon} today={today} compact />
+        )}
+        <div className="card flex flex-col p-6">
+          <div className="flex items-baseline justify-between">
+            <h2 className="panel-title">Coming up</h2>
+            <Link href="/events" className="text-xs text-zinc-400 hover:text-zinc-100">All events →</Link>
           </div>
-        </section>
-      )}
+          <p className="mt-1 mb-4 text-sm text-zinc-500">Next 2 weeks</p>
+          {soon.length > 0 ? (
+            <div className="-mx-6">
+              <EventList events={soon} today={today} compact />
+            </div>
+          ) : (
+            <p className="text-sm text-zinc-500">Nothing important scheduled.</p>
+          )}
+        </div>
+      </section>
 
       {anyStale && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -168,6 +245,21 @@ async function Dashboard() {
   );
 }
 
+async function TrendPanel({ holdings, range }: { holdings: Holding[]; range: TrendRange }) {
+  const points = await getTrend(holdings, range);
+  if (!points || points.length < 2) {
+    return <p className="py-16 text-center text-sm text-zinc-500">Price history isn&apos;t available right now.</p>;
+  }
+  return (
+    <>
+      <TrendChart points={points} />
+      <p className="mt-3 text-xs text-zinc-500">
+        Today&apos;s holdings at each day&apos;s prices, so it shows how this portfolio moved, not your past returns.
+      </p>
+    </>
+  );
+}
+
 function HoldingsTable({
   holdings,
   signals,
@@ -184,11 +276,11 @@ function HoldingsTable({
   missingHistory: boolean;
 }) {
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold text-zinc-500 dark:text-zinc-400">Holdings</h2>
-      <div className="card overflow-x-auto">
+    <section className="card overflow-hidden">
+      <h2 className="panel-title px-6 pt-6 pb-3">Holdings</h2>
+      <div className="overflow-x-auto">
         <table className="w-full text-sm tabular-nums">
-          <thead className="border-b border-zinc-200 text-right dark:border-zinc-800">
+          <thead className="border-b border-zinc-800 text-right">
             <tr>
               <th className="th text-left">Stock</th>
               <th className="th">Qty</th>
@@ -205,9 +297,9 @@ function HoldingsTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100 text-right dark:divide-zinc-800">
+          <tbody className="divide-y divide-zinc-800/70 text-right">
             {holdings.map((h) => (
-              <tr key={h.symbol} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+              <tr key={h.symbol} className="transition-colors hover:bg-zinc-800/40">
                 <td className="td text-left">
                   <StockName symbol={h.symbol} name={h.name} />
                   {nextEvent.get(h.symbol) && <EventChip event={nextEvent.get(h.symbol)!} today={today} />}
@@ -246,7 +338,7 @@ function HoldingsTable({
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+      <p className="border-t border-zinc-800 px-6 py-4 text-xs text-zinc-500">
         {fromBroker
           ? "Quantity and average cost as reported by Groww."
           : "Cost basis uses FIFO and includes brokerage/taxes."}{" "}
@@ -287,7 +379,8 @@ function BrokerStatus({
   return (
     <p className="text-xs text-zinc-500 dark:text-zinc-400">
       <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
-      Holdings synced from {broker.name} at {timeIst(broker.syncedAt)}
+      Holdings synced from {broker.name} {broker.syncedAt >= Date.parse(`${todayIso()}T00:00:00+05:30`) ? "at" : "on"}{" "}
+      {whenIst(broker.syncedAt, todayIso())}
     </p>
   );
 }
@@ -332,12 +425,12 @@ function Stat({
 }) {
   const color = toneOf === undefined ? "" : tone(toneOf);
   return (
-    <div className="card p-4">
-      <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{label}</div>
-      <div className={`mt-1 font-semibold tracking-tight tabular-nums ${small ? "text-lg" : "text-2xl"} ${color}`}>
+    <div className="card p-5">
+      <div className="text-sm text-zinc-400">{label}</div>
+      <div className={`mt-2 font-medium tracking-tight ${small ? "text-xl" : "text-3xl"} ${color || "text-zinc-50"}`}>
         {value}
       </div>
-      {sub && <div className={`mt-0.5 text-xs tabular-nums ${toneOf !== undefined && !small ? color : "text-zinc-500 dark:text-zinc-400"}`}>{sub}</div>}
+      {sub && <div className={`mt-1 text-xs ${toneOf !== undefined && !small ? color : "text-zinc-500"}`}>{sub}</div>}
     </div>
   );
 }
@@ -348,6 +441,11 @@ function timeIst(ms: number) {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/** A time, with the date too when it isn't today. */
+function whenIst(ms: number, today: string) {
+  return ms >= Date.parse(`${today}T00:00:00+05:30`) ? timeIst(ms) : dateTimeIst(ms);
 }
 
 function dateTimeIst(ms: number) {
@@ -362,10 +460,14 @@ function dateTimeIst(ms: number) {
 
 function DashboardSkeleton() {
   return (
-    <div className="animate-pulse space-y-8">
+    <div className="animate-pulse space-y-6">
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="card h-[440px] lg:col-span-2" />
+        <div className="card h-[440px]" />
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 8 }, (_, i) => (
-          <div key={i} className="card h-24" />
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="card h-28" />
         ))}
       </div>
       <div className="card h-64" />

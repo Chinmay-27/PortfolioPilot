@@ -58,11 +58,11 @@ The brief reads from top to bottom: the call, then what it means for you, then t
 
 One row per holding:
 
-- **Expected move:** the estimate for today, with the reason underneath (for example "Gold in ₹ since the last Indian close × 0.77"). A range is shown for stocks, because their own news can move them away from the market.
+- **Expected move:** the estimate for today, with the reason underneath (for example "Gold in ₹ since the last Indian close × 0.77"). Index ETFs and stocks are estimated *at the open*, because they follow the expected Nifty gap. Gold and silver ETFs are estimated *by the close*. A range is shown for stocks, because their own news can move them away from the market, and for gold and silver, because the metal often moves again during Indian hours.
 - **In the news:** the holding appears in today's headlines, so it may move on its own.
 - **Outlook:** Claude's up, flat or down call for the holding.
 - **Signal:** a rules-based *Buy more*, *Hold* or *Sell* (see [signals](#signals)).
-- **Actual (after the close):** what really happened, with ✓ or ✗.
+- **Actual (after the close):** the move the estimate is graded against (the official open of the index it tracks for index ETFs, the price at 09:20 for stocks, the close for gold and silver), with ✓ or ✗. For holdings graded at the open, the close is shown underneath.
 
 The portfolio total at the bottom adds these up in rupees.
 
@@ -88,7 +88,7 @@ The portfolio total at the bottom adds these up in rupees.
 | **Open inside expected range** | How often Nifty opened inside the brief's expected opening range |
 | **Close inside VIX range** | Should be about 65–70%. Much lower means the ranges are too narrow |
 | **Holding outlooks right** | Per-holding up, flat or down calls |
-| **Portfolio estimate, typical miss** | Average gap between the estimated and actual portfolio move, in percentage points |
+| **Portfolio estimate, typical miss** | Average gap between the estimated portfolio move and the actual one, in percentage points. Each holding counts at the open or the close, whichever its estimate predicts |
 | **Which opening estimate works** | Average miss for each estimate: the one used, GIFT Nifty, the fitted model, the old rule, and "always guess flat". If the model can't beat always guessing flat, ignore its opening estimates |
 
 Only briefs made before the open are counted, and days the market was closed are skipped.
@@ -166,7 +166,7 @@ scripts/install-jobs.sh                              # start or reinstall everyt
 
 **Sleep is the most common cause of a missed brief.** macOS can start the 08:20 job during a few-second background wake and then sleep again before it finishes.
 
-- **What the app does about it:** the script keeps the Mac awake while it runs, waits for the network, and the 08:35, 08:50 and 09:05 rechecks finish anything left undone.
+- **What the app does about it:** the script keeps the Mac awake while it runs, waits for the network, and the 08:35, 08:50 and 09:05 rechecks finish anything left undone. Claude's time limit counts only time the Mac is awake, so sleeping mid-run delays the verdict instead of failing it. If the brief still isn't complete after the last run, a notification says so.
 - **Make it dependable** by scheduling a real wake. This needs your password once:
 
 ```bash
@@ -175,6 +175,12 @@ sudo pmset repeat wakeorpoweron MTWRFSU 08:18:00
 
 **A closed lid on battery always sleeps.** Leave the Mac plugged in or the lid open overnight if you rely on the brief.
 
+**Holidays:** the brief is skipped on weekends and NSE holidays, and those days aren't graded. NSE doesn't allow its holiday list to be downloaded automatically, so `src/lib/calendar.ts` lists the fixed national holidays (26 Jan, 1 May, 15 Aug, 2 Oct, 25 Dec). Each December, add the coming year's festival holidays from NSE's holiday circular; until then, a brief still runs on those days.
+
+**Only this Mac can open the app.** The server listens on 127.0.0.1, so other devices on your Wi-Fi can't reach it.
+
+**Generating a brief overnight is fine.** A brief made before 08:00 can't see Asian markets or GIFT Nifty, so the Brief page marks it, and the 08:20 run replaces it with one made from the morning's data.
+
 **Dev mode instead of the server:** stop the server job first so port 3000 is free, then run `npm run dev`.
 
 ## 8. Troubleshooting
@@ -182,7 +188,7 @@ sudo pmset repeat wakeorpoweron MTWRFSU 08:18:00
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Brief says "The AI verdict wasn't available" | Claude Code timed out or the Mac slept | Click **Retry verdict**. If it keeps failing, run `claude -p "hi"` in a terminal to check you're logged in |
-| No brief today | The Mac was asleep or off from 08:20 to 09:05 | Before 09:15: **Generate**. After: generating still works, but that day isn't graded |
+| No brief today, or a notification says it didn't finish | The Mac was asleep or off from 08:20 to 09:05 | Before 09:15: **Generate** (or **Retry verdict**). After: generating still works, but that day isn't graded |
 | Brief warns "Holdings last synced from Groww …" | Groww's API wasn't approved since the last close | Approve at [groww.in/trade-api/api-keys](https://groww.in/trade-api/api-keys), then **Refresh** on the Dashboard |
 | Dashboard shows old prices | Prices are cached for 60 seconds, and Yahoo can lag | **Refresh** on the Dashboard |
 | The page at localhost:3000 doesn't load | The server job stopped | `scripts/install-jobs.sh`, then check `data/logs/server.log` |

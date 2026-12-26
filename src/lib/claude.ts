@@ -15,6 +15,9 @@ export type ClaudeRun = {
   timeoutMs?: number;
 };
 
+/** How often the timeout checks the clock; a longer gap between checks means the Mac slept. */
+const TICK_MS = 1000;
+
 export function runClaude({ system, prompt, schema, tools = [], timeoutMs = 4 * 60_000 }: ClaudeRun) {
   const args = [
     "-p",
@@ -36,19 +39,28 @@ export function runClaude({ system, prompt, schema, tools = [], timeoutMs = 4 * 
     const child = spawn(/*turbopackIgnore: true*/ process.env.CLAUDE_BIN ?? "claude", args, { cwd: os.tmpdir(), env });
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => {
+    // Count only time the Mac is awake. A laptop that sleeps mid-run (lid closed on battery) would
+    // otherwise hit the timeout on waking, although Claude had barely any time to answer.
+    let awakeMs = 0;
+    let lastTick = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      awakeMs += Math.min(now - lastTick, 2 * TICK_MS);
+      lastTick = now;
+      if (awakeMs < timeoutMs) return;
+      clearInterval(timer);
       child.kill();
       reject(new Error("Claude Code took too long to respond."));
-    }, timeoutMs);
+    }, TICK_MS);
 
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (e) => {
-      clearTimeout(timer);
+      clearInterval(timer);
       reject(new Error(`Couldn't start Claude Code (${e.message}). Is \`claude\` installed and on your PATH?`));
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      clearInterval(timer);
       let json;
       try {
         json = JSON.parse(stdout);

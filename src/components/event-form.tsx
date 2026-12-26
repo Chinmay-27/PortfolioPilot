@@ -20,8 +20,8 @@ export function EventForm({ today, targets }: { today: string; targets: { value:
   const v = state?.ok ? undefined : state?.values;
 
   return (
-    <form action={formAction} className="card grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
-      <div className="lg:col-span-2">
+    <form action={formAction} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+      <div className="col-span-full">
         <label htmlFor="title" className="label">Event</label>
         <input id="title" name="title" required placeholder="e.g. Tata Steel Q3 results" defaultValue={v?.title} className="input" />
       </div>
@@ -49,17 +49,17 @@ export function EventForm({ today, targets }: { today: string; targets: { value:
           <option value="low">Low</option>
         </select>
       </div>
-      <div className="lg:col-span-2">
+      <div className="col-span-full">
         <label htmlFor="source" className="label">Source link (optional)</label>
         <input id="source" name="source" type="url" placeholder="https://…" defaultValue={v?.source} className="input" />
       </div>
-      <fieldset className="sm:col-span-2 lg:col-span-4">
+      <fieldset className="col-span-full">
         <legend className="label">Affects</legend>
         <div className="flex flex-wrap gap-2">
           {targets.map((t) => (
             <label
               key={t.value}
-              className="cursor-pointer rounded-md border border-zinc-300 px-2.5 py-1 text-sm has-checked:border-zinc-900 has-checked:bg-zinc-900 has-checked:text-white dark:border-zinc-700 dark:has-checked:border-zinc-100 dark:has-checked:bg-zinc-100 dark:has-checked:text-zinc-900"
+              className="cursor-pointer rounded-full border border-zinc-700 px-3 py-1 text-sm text-zinc-300 transition-colors hover:border-zinc-500 has-checked:border-lilac has-checked:bg-lilac has-checked:text-ink has-focus-visible:ring-2 has-focus-visible:ring-lilac/40"
             >
               <input type="checkbox" name="affects" value={t.value} className="sr-only" />
               {t.label}
@@ -67,11 +67,11 @@ export function EventForm({ today, targets }: { today: string; targets: { value:
           ))}
         </div>
       </fieldset>
-      <div className="sm:col-span-2 lg:col-span-4">
+      <div className="col-span-full">
         <label htmlFor="why" className="label">Notes (optional)</label>
         <input id="why" name="why" placeholder="Why it matters" defaultValue={v?.why} className="input" />
       </div>
-      <div className="flex flex-wrap items-center gap-4 sm:col-span-2 lg:col-span-4">
+      <div className="col-span-full flex flex-wrap items-center gap-4 pt-1">
         <SubmitButton>Add event</SubmitButton>
         <FormMessage state={state} />
       </div>

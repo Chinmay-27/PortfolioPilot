@@ -1,5 +1,5 @@
 import { runClaude } from "../claude";
-import type { BriefAnalysis } from "./analysis";
+import { predictionBasis, type BriefAnalysis } from "./analysis";
 import type { MarketData } from "./market";
 import type { Headline } from "./news";
 import type { MarketEvent } from "../events";
@@ -113,7 +113,10 @@ Rules:
   Otherwise say plainly that no action is needed. Never suggest intraday trades.
 - Gold and silver ETFs track the metal price in rupees, so the rupee matters as much as the dollar price.
   Their expected moves are measured from the last Indian close and scaled by how much the ETF has followed
-  the metal historically; metals often reverse during Indian hours, so keep metal calls modest.
+  the metal historically. Metals often move again during Indian hours, which the overnight move doesn't
+  predict, so keep metal calls modest and quote expectedMoveRangePct alongside the estimate.
+- Each holding's outlook is graded on outlookGradedOn: index ETFs and stocks on their opening move
+  (they follow the expected Nifty gap), metal ETFs on the day's close. Set outlook for that move.
 - giftNifty is GIFT Nifty's overnight move as reported in pre-market news. It is the best guide to the open:
   when present, centre expectedOpenPct on it rather than on overseas cues. The computed gap already uses it.
 - Overseas cues explain little of Nifty's open: gapModel shows the fitted factor and its typical miss.
@@ -215,6 +218,7 @@ function buildPrompt(
       expectedMovePct: round(h.estPct),
       expectedMoveRangePct: h.estRange && { low: round(h.estRange.low), high: round(h.estRange.high) },
       expectedMoveBasis: h.driverLabel,
+      outlookGradedOn: predictionBasis(h.driver) === "open" ? "opening move" : "day's close",
       inNews: h.inNews,
       pctVsAverageCost: round(h.vsAvgCostPct, 1),
       ...signalData(signals.get(h.symbol)),

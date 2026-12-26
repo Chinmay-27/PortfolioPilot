@@ -42,9 +42,9 @@ flowchart LR
    - **GIFT Nifty**, read from pre-market headline text. There's no free feed for it, so a direction without a number only overrules other cues that point the opposite way.
    - **A fitted model:** `0.24 × average(US session + S&P futures since the US close, Asia's opening gap) − 0.87 × the rupee's overnight fall`. It's refitted weekly by minimising the average miss.
    - **The original 0.5 × cues rule**, kept as a fallback and for comparison.
-3. **Holdings.** Gold and silver ETFs follow the metal's move in rupees since the last Indian close, scaled by each ETF's measured sensitivity to that move. Stocks follow the Nifty estimate scaled by each stock's sensitivity, with a range of one standard deviation of its unexplained daily move.
+3. **Holdings.** Gold and silver ETFs follow the metal's move in rupees since the last Indian close, scaled by each ETF's measured sensitivity to that move, with a range of one standard deviation of how far the ETF has ended from that estimate. Stocks follow the Nifty estimate scaled by each stock's sensitivity, with a range of one standard deviation of its unexplained daily move. Index ETFs and stocks are estimated at the open; gold and silver by the close.
 4. **Verdict** (`verdict.ts`). The local Claude Code CLI (`claude -p --safe-mode`, with all tools turned off) turns the numbers and headlines into a structured call. If it fails, the numbers are still saved, and the call is retried from the same saved data.
-5. **Grade** (`store.ts`). After the close, the call, the opening estimate, the range and each holding's estimate are scored against what happened. Only pre-market predictions count. Regenerating after the open saves a separate update and never changes the grade.
+5. **Grade** (`store.ts`). After the close, the call, the opening estimate, the range and each holding's estimate are scored against what happened: index ETFs against the official open of the index they track, stocks against their price at 09:20 (Yahoo's daily open is often a stray pre-open print), gold and silver against the close. Only pre-market predictions count. Regenerating after the open saves a separate update and never changes the grade.
 
 ## Accuracy
 
@@ -93,8 +93,8 @@ scripts/install-jobs.sh
 
 | launchd job | When | What it does |
 | --- | --- | --- |
-| `com.portfoliopilot.server` | Always | Serves the app on port 3000 and restarts it if it stops |
-| `com.portfoliopilot.morning-brief` | 08:20, rechecked 08:35, 08:50 and 09:05 | Generates the brief. A recheck finishes anything an earlier run left undone |
+| `com.portfoliopilot.server` | Always | Serves the app at http://localhost:3000, reachable only from this Mac, and restarts it if it stops |
+| `com.portfoliopilot.morning-brief` | Weekdays 08:20, rechecked 08:35, 08:50 and 09:05; skipped on NSE holidays | Generates the brief. A recheck finishes anything an earlier run left undone and replaces a brief made overnight; a notification follows if it still isn't complete |
 | `com.portfoliopilot.close-review` | Weekdays 16:05 | Grades the day and shows a macOS notification |
 
 After changing code, run `scripts/rebuild.sh`. Logs are in `data/logs/`.
@@ -106,7 +106,7 @@ Settings go in `.env`, which is git-ignored.
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GROWW_API_KEY`, `GROWW_API_SECRET` | Yes | Read-only holdings sync from Groww |
-| `BRIEF_TRIGGER_TOKEN` | For scheduled jobs | Shared secret the scripts send to `/api/brief`. Any long random string works |
+| `BRIEF_TRIGGER_TOKEN` | For scheduled jobs | Shared secret the scripts send to the `/api/brief` routes. Any long random string works |
 | `BRIEF_MODEL` | No | Claude model for the verdict and research (default `sonnet`) |
 | `CLAUDE_BIN` | No | Path to `claude` if it isn't on the PATH |
 | `APP_USERNAME`, `APP_PASSWORD` | Only if hosted | Turns on a login for every page. On Railway the app refuses to serve without a password |

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { Nav } from "@/components/nav";
+import { Logo, Nav } from "@/components/nav";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -22,16 +22,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col">
-        <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="mx-auto flex max-w-6xl items-center gap-8 px-4 py-3 sm:px-6">
-            <span className="text-base font-semibold tracking-tight">PortfolioPilot</span>
-            <Nav />
-          </div>
+      <body className="flex min-h-full flex-col md:flex-row">
+        <header className="sticky top-0 z-20 flex shrink-0 items-center gap-4 border-b border-zinc-800/80 bg-background/90 px-4 py-3 backdrop-blur md:h-screen md:w-24 md:flex-col md:gap-10 md:border-r md:border-b-0 md:px-0 md:py-8">
+          <Logo />
+          <Nav />
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-10">
+          <div className="mx-auto w-full max-w-7xl">{children}</div>
+        </main>
       </body>
     </html>
   );

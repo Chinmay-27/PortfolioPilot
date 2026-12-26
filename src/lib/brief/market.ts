@@ -109,6 +109,16 @@ export const HISTORY_PROXIES: Record<string, { symbol: string; reason: string }>
   },
 };
 
+/**
+ * The index each index ETF tracks. The ETF's estimate is the index's expected opening gap, so it
+ * is graded against the index's official open (set by the pre-open auction) rather
+ * than the ETF's own early trades, which a move in the first minutes would already include.
+ */
+export const ETF_INDEX: Record<string, string> = {
+  "NIFTYBEES.NS": "^NSEI",
+  "MID150BEES.NS": "NIFTYMIDCAP150.NS",
+};
+
 export function historySymbol(symbol: string) {
   return HISTORY_PROXIES[symbol]?.symbol ?? symbol;
 }

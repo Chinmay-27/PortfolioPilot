@@ -20,6 +20,15 @@ export function classifyHolding(symbol: string, name: string | null): Driver {
   return "stock";
 }
 
+/**
+ * What a holding's estimate predicts, and so what it is graded against. Index ETFs and stocks
+ * follow Nifty's expected opening gap, which says nothing about the rest of the day; metal ETFs
+ * are fitted on the day's close.
+ */
+export function predictionBasis(driver: Driver): "open" | "close" {
+  return driver === "gold" || driver === "silver" ? "close" : "open";
+}
+
 export type HoldingInput = {
   symbol: string;
   name: string | null;
@@ -182,8 +191,15 @@ export function analyse(market: MarketData, holdings: HoldingInput[], today: str
     const beta = driver === "stock" && h.niftyBeta != null ? h.niftyBeta : null;
     const estimate = beta !== null && gapPct !== null ? gapPct * beta : driverPct[driver];
     const estPct = marketOpen && h.dayChangePct !== null ? h.dayChangePct * 100 : estimate;
-    // A stock's own news can swamp the market move, so show how far it typically strays.
-    const spread = !marketOpen && driver === "stock" && h.residualVolPct ? h.residualVolPct : null;
+    // A stock's own news can swamp the market move, and a metal can move again during Indian
+    // hours, so show how far each typically strays from its estimate.
+    const spread = marketOpen
+      ? null
+      : driver === "stock"
+        ? (h.residualVolPct ?? null)
+        : driver === "gold" || driver === "silver"
+          ? (ctx.metals[driver].spreadPct ?? null)
+          : null;
     const baseLabel = marketOpen
       ? "Actual move today"
       : beta !== null

@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
+/* The app is dark-only: `dark:` styles always apply (the root element carries class="dark"). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #f8f8f9;
-  --foreground: #18181b;
+  --background: #0f0f13;
+  --foreground: #ededf2;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -12,11 +16,62 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #09090b;
-    --foreground: #f4f4f5;
-  }
+/*
+ * Theme palette. Grays are cool near-blacks; gains use the lime accent and losses a soft coral,
+ * so the existing zinc/emerald/rose classes across the app pick up the theme without edits.
+ * `static` emits every variable even when no class names it: charts pick colours at runtime.
+ */
+@theme static {
+  --color-zinc-50: #f6f6f9;
+  --color-zinc-100: #ededf2;
+  --color-zinc-200: #d9d9e2;
+  --color-zinc-300: #babac7;
+  --color-zinc-400: #9c9caa;
+  --color-zinc-500: #77777f;
+  --color-zinc-600: #56565f;
+  --color-zinc-700: #35353e;
+  --color-zinc-800: #26262e;
+  --color-zinc-900: #18181e;
+  --color-zinc-950: #101014;
+
+  --color-emerald-50: #f7fde3;
+  --color-emerald-100: #ecf9c2;
+  --color-emerald-200: #e1f6a0;
+  --color-emerald-300: #dcf487;
+  --color-emerald-400: #d4f06b;
+  --color-emerald-500: #bfdc4f;
+  --color-emerald-600: #9fbd31;
+  --color-emerald-700: #7b9324;
+  --color-emerald-800: #4f5e19;
+  --color-emerald-900: #2e3612;
+  --color-emerald-950: #20260d;
+
+  --color-rose-50: #fff1f0;
+  --color-rose-100: #ffdcd9;
+  --color-rose-200: #ffc2bd;
+  --color-rose-300: #ffaaa3;
+  --color-rose-400: #ff8f87;
+  --color-rose-500: #f4746c;
+  --color-rose-600: #dc5850;
+  --color-rose-700: #b0433d;
+  --color-rose-800: #6e2a27;
+  --color-rose-900: #42201e;
+  --color-rose-950: #2a1513;
+
+  /* UI accents: selected pills, chips, highlights. Text on them is near-black. */
+  --color-lilac: #bcb2f7;
+  --color-lime: #d4f06b;
+  --color-ink: #121216;
+
+  /*
+   * Chart marks, validated for colour-blind separation on the panel surface (#18181e):
+   * large-cap index, mid/small-cap index, stocks, gold, silver.
+   */
+  --color-chart-1: #957ee5;
+  --color-chart-2: #7fa51b;
+  --color-chart-3: #bc4b87;
+  --color-chart-4: #9f5102;
+  --color-chart-5: #068db6;
 }
 
 body {
@@ -26,29 +81,48 @@ body {
 }
 
 @layer components {
+  /* A panel: the dark rounded surface every section sits on. */
   .card {
-    @apply rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900;
+    @apply rounded-3xl border border-zinc-800/80 bg-zinc-900;
   }
   .input {
-    @apply w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm outline-none
-      focus:border-zinc-500 focus:ring-2 focus:ring-zinc-200
-      dark:border-zinc-700 dark:bg-zinc-950 dark:focus:border-zinc-500 dark:focus:ring-zinc-800;
+    @apply w-full rounded-full border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm outline-none
+      placeholder:text-zinc-600 focus:border-lilac/60 focus:ring-2 focus:ring-lilac/20;
+  }
+  textarea.input,
+  select.input {
+    @apply rounded-2xl;
   }
   .label {
-    @apply mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400;
+    @apply mb-1.5 block text-xs font-medium text-zinc-400;
   }
+  /* Primary action: the filled lilac pill. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium
-      text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300;
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-lilac px-5 py-2 text-sm font-medium text-ink
+      transition-colors hover:bg-[#cdc5fa] disabled:opacity-50;
   }
+  /* Secondary action: a dark pill. */
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm
-      font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800;
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-zinc-800 px-4 py-2 text-sm font-medium
+      text-zinc-100 transition-colors hover:bg-zinc-700 disabled:opacity-50;
+  }
+  /* Segmented pill control: a dark track holding pill options. */
+  .segmented {
+    @apply inline-flex items-center gap-1 rounded-full bg-zinc-950 p-1 text-sm;
+  }
+  .segment {
+    @apply rounded-full px-4 py-1.5 font-medium text-zinc-400 transition-colors hover:text-zinc-100;
+  }
+  .segment-active {
+    @apply bg-lilac text-ink hover:text-ink;
   }
   .th {
-    @apply px-3 py-2.5 first:pl-4 last:pr-4 text-xs font-medium tracking-wide whitespace-nowrap text-zinc-500 uppercase dark:text-zinc-400;
+    @apply px-3 py-3 first:pl-6 last:pr-6 text-xs font-medium whitespace-nowrap text-zinc-500;
   }
   .td {
-    @apply px-3 py-3 whitespace-nowrap first:pl-4 last:pr-4;
+    @apply px-3 py-3.5 whitespace-nowrap first:pl-6 last:pr-6;
+  }
+  .panel-title {
+    @apply text-lg font-medium tracking-tight text-zinc-50;
   }
 }
