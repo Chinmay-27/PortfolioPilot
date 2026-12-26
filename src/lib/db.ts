@@ -152,6 +152,8 @@ function open() {
   mkdirSync(DATA_DIR, { recursive: true });
   const db = new DatabaseSync(DB_PATH);
   db.exec("PRAGMA journal_mode = WAL;");
+  // Wait for another writer (the sqlite3 CLI, a build) instead of failing at once with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   // Columns added after a table was first created.
   const addColumn = (table: string, column: string, type: string) => {
@@ -165,7 +167,8 @@ function open() {
   return db;
 }
 
-// Reuse one connection across hot reloads in development.
+// One connection per process: the production build bundles this module more than once (API routes
+// and pages get separate copies), and development reloads it on every change.
 const globalForDb = globalThis as unknown as { portfolioDb?: DatabaseSync };
 export const db = globalForDb.portfolioDb ?? open();
-if (process.env.NODE_ENV !== "production") globalForDb.portfolioDb = db;
+globalForDb.portfolioDb = db;

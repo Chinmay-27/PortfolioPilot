@@ -175,6 +175,10 @@ sudo pmset repeat wakeorpoweron MTWRFSU 08:18:00
 
 **A closed lid on battery always sleeps.** Leave the Mac plugged in or the lid open overnight if you rely on the brief.
 
+**Holidays:** the brief is skipped on weekends and NSE holidays, and those days aren't graded. NSE doesn't allow its holiday list to be downloaded automatically, so `src/lib/calendar.ts` lists the fixed national holidays (26 Jan, 1 May, 15 Aug, 2 Oct, 25 Dec). Each December, add the coming year's festival holidays from NSE's holiday circular; until then, a brief still runs on those days.
+
+**Only this Mac can open the app.** The server listens on 127.0.0.1, so other devices on your Wi-Fi can't reach it.
+
 **Generating a brief overnight is fine.** A brief made before 08:00 can't see Asian markets or GIFT Nifty, so the Brief page marks it, and the 08:20 run replaces it with one made from the morning's data.
 
 **Dev mode instead of the server:** stop the server job first so port 3000 is free, then run `npm run dev`.

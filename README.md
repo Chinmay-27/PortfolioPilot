@@ -93,8 +93,8 @@ scripts/install-jobs.sh
 
 | launchd job | When | What it does |
 | --- | --- | --- |
-| `com.portfoliopilot.server` | Always | Serves the app on port 3000 and restarts it if it stops |
-| `com.portfoliopilot.morning-brief` | 08:20, rechecked 08:35, 08:50 and 09:05 | Generates the brief. A recheck finishes anything an earlier run left undone and replaces a brief made overnight; a notification follows if it still isn't complete |
+| `com.portfoliopilot.server` | Always | Serves the app at http://localhost:3000, reachable only from this Mac, and restarts it if it stops |
+| `com.portfoliopilot.morning-brief` | Weekdays 08:20, rechecked 08:35, 08:50 and 09:05; skipped on NSE holidays | Generates the brief. A recheck finishes anything an earlier run left undone and replaces a brief made overnight; a notification follows if it still isn't complete |
 | `com.portfoliopilot.close-review` | Weekdays 16:05 | Grades the day and shows a macOS notification |
 
 After changing code, run `scripts/rebuild.sh`. Logs are in `data/logs/`.

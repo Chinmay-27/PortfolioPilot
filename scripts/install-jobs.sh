@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Installs (or updates) PortfolioPilot's launchd jobs for this user:
 #   com.portfoliopilot.server        production server on :3000, restarted if it stops
-#   com.portfoliopilot.morning-brief brief every day at 08:20, rechecked at 08:35, 08:50, 09:05
+#   com.portfoliopilot.morning-brief brief on weekdays at 08:20, rechecked at 08:35, 08:50, 09:05
 #   com.portfoliopilot.close-review  grading + notification on weekdays at 16:05
 # Times are the Mac's local time (IST here). Safe to re-run.
 
@@ -36,12 +36,14 @@ PLIST
   echo "installed $1"
 }
 
-weekday_at() { # hour, minute -> Monday..Friday calendar entries
+weekday_at() { # H:MM ... -> Monday..Friday calendar entries at each time
   local out="	<key>StartCalendarInterval</key>
-	<array>"
+	<array>" t
   for d in 1 2 3 4 5; do
-    out+="
-		<dict><key>Weekday</key><integer>$d</integer><key>Hour</key><integer>$1</integer><key>Minute</key><integer>$2</integer></dict>"
+    for t in "$@"; do
+      out+="
+		<dict><key>Weekday</key><integer>$d</integer><key>Hour</key><integer>${t%%:*}</integer><key>Minute</key><integer>$(( ${t##*:} ))</integer></dict>"
+    done
   done
   print -r -- "$out
 	</array>"
@@ -62,14 +64,8 @@ write_job com.portfoliopilot.server "	<key>ProgramArguments</key>
 
 write_job com.portfoliopilot.morning-brief "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/morning-brief.sh</string></array>
-	<key>StartCalendarInterval</key>
-	<array>
-		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>20</integer></dict>
-		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>35</integer></dict>
-		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>50</integer></dict>
-		<dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>5</integer></dict>
-	</array>"
+$(weekday_at 8:20 8:35 8:50 9:05)"
 
 write_job com.portfoliopilot.close-review "	<key>ProgramArguments</key>
 	<array><string>$APP_DIR/scripts/close-review.sh</string></array>
-$(weekday_at 16 5)"
+$(weekday_at 16:05)"

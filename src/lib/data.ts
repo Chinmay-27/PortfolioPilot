@@ -4,6 +4,7 @@ import { readBrokerHoldings, readBrokerState, syncGroww } from "./groww";
 import { buildPositions, type Dividend, type Transaction } from "./portfolio";
 import { getCachedQuotes, getQuotes } from "./quotes";
 import { spanDays, xirr, type Cashflow } from "./xirr";
+import { istDate } from "./brief/market";
 
 /** XIRR over very short periods annualises into meaningless numbers. */
 const MIN_XIRR_DAYS = 30;
@@ -189,6 +190,10 @@ export async function getPortfolio() {
   if (currentValue > 0) allFlows.push({ date: today, amount: currentValue });
 
   const fetchedTimes = holdings.map((h) => quotes.get(h.symbol)?.fetchedAt ?? 0).filter(Boolean);
+  // When the prices were last traded, not when they were fetched: on a weekend, a holiday or
+  // before 09:15 the latest prices (and so the day's change) are from the previous session.
+  const tradeTimes = holdings.map((h) => quotes.get(h.symbol)?.marketTime ?? 0).filter(Boolean);
+  const pricesAsOf = tradeTimes.length ? Math.max(...tradeTimes) : fetchedTimes.length ? Math.min(...fetchedTimes) : null;
 
   return {
     holdings,
@@ -207,7 +212,9 @@ export async function getPortfolio() {
       missingHistory,
     },
     broker: broker && { name: "Groww", active: fromBroker, ...broker },
-    pricesUpdatedAt: fetchedTimes.length ? Math.min(...fetchedTimes) : null,
+    pricesAsOf,
+    /** The trading day the latest prices and the day's change belong to (IST). */
+    lastSessionDate: tradeTimes.length ? istDate(Math.max(...tradeTimes)) : null,
     anyStale: holdings.some((h) => h.stale),
   };
 }

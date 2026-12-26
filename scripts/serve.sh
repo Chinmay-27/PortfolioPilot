@@ -11,4 +11,6 @@ if [[ ! -f .next/BUILD_ID ]]; then
   echo "=== $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M:%S IST') no production build; building"
   npm run build || exit 1
 fi
-exec npm run start -- --port 3000
+# Only this Mac can reach it. Next listens on every network interface by default, which would put
+# the portfolio (and buttons that run Claude) on any Wi-Fi network the Mac joins.
+exec npm run start -- --port 3000 --hostname 127.0.0.1

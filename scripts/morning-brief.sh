@@ -48,7 +48,7 @@ for i in {1..24}; do
 done
 
 ensure_server || give_up "The app isn't running."
-post() { curl -s -m 300 -X POST -H "x-brief-token: $TOKEN" "http://localhost:$PORT$1"; }
+post() { curl -s -m 300 -X POST -H "x-brief-token: $TOKEN" "http://127.0.0.1:$PORT$1"; }
 verdict_failed() { [[ "$1" != *'"ok":true'* || "$1" != *'"verdictError":null'* ]]; }
 
 # Does nothing if today's brief is already complete.

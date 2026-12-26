@@ -193,12 +193,15 @@ export function getGapModel() {
   return cached("gapModel:v3", fitGapModel, DEFAULT_GAP);
 }
 
-/** S&P 500 futures now against the US cash close of `usSessionDate`: how US markets took news after the close. */
-export async function futuresSinceUsClose(usSessionDate: string | undefined) {
-  if (!usSessionDate) return null;
+/**
+ * S&P 500 futures now against the last US cash close: how US markets took news after the close.
+ * `closeMs` is the S&P 500's last trade time, which also handles early closes (13:00 New York).
+ */
+export async function futuresSinceUsClose(closeMs: number | undefined) {
+  if (!closeMs) return null;
   const ticks = await fetchIntraday("ES=F", "5d", "15m");
   if (!ticks?.length) return null;
-  const atClose = knownAt(ticks, usCloseMs(usSessionDate), 15 * 60_000);
+  const atClose = knownAt(ticks, closeMs, 15 * 60_000);
   return atClose ? (ticks.at(-1)!.close / atClose - 1) * 100 : null;
 }
 

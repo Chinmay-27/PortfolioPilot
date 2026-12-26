@@ -14,6 +14,7 @@ import { getVerdict, type Verdict } from "./verdict";
 import { getSignals } from "../signals";
 import { getDriverProfiles, niftyBeta } from "../insights";
 import { readUpcomingEvents, refreshEvents } from "../events";
+import { marketClosedReason } from "../calendar";
 
 /** Events within this many days are given to Claude and shown in the brief. */
 const BRIEF_EVENT_DAYS = 7;
@@ -21,20 +22,24 @@ const BRIEF_EVENT_DAYS = 7;
 /** NSE's opening time; a brief made after it is an update, not the day's prediction. */
 const MARKET_OPEN_IST = "09:15";
 
-let inFlight: Promise<unknown> | null = null;
+/**
+ * The brief job in progress. Kept on globalThis because the production build bundles this module
+ * twice (API routes and pages/Server Actions get separate copies), and both must see one lock.
+ */
+const lock = globalThis as unknown as { briefInFlight?: Promise<unknown> | null };
 
 /**
  * Runs brief work one job at a time. A run that outlasts the job script's timeout (e.g. the Mac
  * slept mid-run) keeps going, and a later run waits for it instead of starting a second Claude call.
  */
 async function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  while (inFlight) await inFlight.catch(() => {});
+  while (lock.briefInFlight) await lock.briefInFlight.catch(() => {});
   const run = work();
-  inFlight = run;
+  lock.briefInFlight = run;
   try {
     return await run;
   } finally {
-    if (inFlight === run) inFlight = null;
+    if (lock.briefInFlight === run) lock.briefInFlight = null;
   }
 }
 
@@ -85,7 +90,8 @@ async function buildBrief() {
   const nifty = market.readings.nifty;
   const [overnight, usFuturesSinceClosePct] = await Promise.all([
     overnightMetalMoves(nifty.asOf),
-    futuresSinceUsClose(market.readings.sp500?.tradeDate),
+    // The S&P's last trade time, not its date: the US close falls on the next day in IST.
+    futuresSinceUsClose(market.readings.sp500?.asOf),
   ]);
   const analysis = analyse(market, holdings, today, {
     gapModel,
@@ -141,11 +147,14 @@ async function redoVerdict(date: string) {
 
 /**
  * For the morning job: makes today's brief if there isn't one, or if the one saved was made before
- * the morning's cues were out; otherwise retries its verdict if that failed. Safe to call repeatedly.
+ * the morning's cues were out; otherwise retries its verdict if that failed. Does nothing when NSE
+ * is closed. Safe to call repeatedly.
  */
 export function completeTodaysBrief() {
   return exclusive(async () => {
     const today = todayIso();
+    const closed = marketClosedReason(today);
+    if (closed) return { date: today, verdictError: null, skipped: `market closed (${closed})` };
     const brief = readBrief(today);
     // After the open a new brief would only be saved as an update, so the overnight one stays.
     const now = Date.now();
@@ -204,6 +213,10 @@ export function summariseOutcome(brief: Brief) {
 /** Grades finished briefs and describes the latest one. Used by the after-close job. */
 export async function scoreBriefs() {
   const graded = await scorePendingBriefs();
-  const latest = readBriefList(1)[0] ?? null;
-  return { graded, date: latest?.date ?? null, summary: latest ? summariseOutcome(latest) : "No briefs yet." };
+  const today = todayIso();
+  const brief = readBrief(today);
+  if (brief) return { graded, date: today, summary: summariseOutcome(brief) };
+  // Don't describe an older brief as today's.
+  const summary = marketClosedReason(today) ? "Market closed today." : "No brief was made today.";
+  return { graded, date: today, summary };
 }

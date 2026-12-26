@@ -23,7 +23,7 @@ if ! ensure_server; then
   exit 1
 fi
 
-RESPONSE=$(curl -s -m 300 -X POST -H "x-brief-token: $TOKEN" "http://localhost:$PORT/api/brief/score")
+RESPONSE=$(curl -s -m 300 -X POST -H "x-brief-token: $TOKEN" "http://127.0.0.1:$PORT/api/brief/score")
 echo "$RESPONSE"
 SUMMARY=$(print -r -- "$RESPONSE" | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {

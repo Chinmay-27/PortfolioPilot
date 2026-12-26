@@ -1,5 +1,6 @@
 import { db } from "../db";
 import { predictionBasis, type BriefAnalysis } from "./analysis";
+import { marketClosedReason } from "../calendar";
 import { ETF_INDEX, fetchHistory, fetchIntraday, historySymbol, istDate, type Bar, type MarketData, type Reading, type Tick } from "./market";
 import type { Headline } from "./news";
 import type { MarketEvent } from "../events";
@@ -317,7 +318,9 @@ export async function scorePendingBriefs(now = Date.now()) {
     const i = bars.findIndex((b) => b.date === brief.date);
     let outcome: Outcome | null = null;
 
-    if (i > 0) {
+    if (marketClosedReason(brief.date)) {
+      outcome = { closed: true };
+    } else if (i > 0) {
       const { open, close } = bars[i];
       const prevClose = bars[i - 1].close;
       const changePct = (close / prevClose - 1) * 100;

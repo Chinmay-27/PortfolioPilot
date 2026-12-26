@@ -8,7 +8,7 @@ import { EventList, eventDay } from "@/components/event-list";
 import { GROWW_APPROVE_URL } from "@/lib/groww";
 import { getSignals, HORIZON_DAYS, type HoldingSignal } from "@/lib/signals";
 import { SignalBadge } from "@/components/signal-badge";
-import { DASH, money, percent, quantity, signedMoney, splitSymbol, tone } from "@/lib/format";
+import { DASH, date as formatDate, money, percent, quantity, signedMoney, splitSymbol, tone } from "@/lib/format";
 
 export default function DashboardPage() {
   return (
@@ -30,7 +30,7 @@ export default function DashboardPage() {
 }
 
 async function Dashboard() {
-  const { holdings, closed, summary, broker, pricesUpdatedAt, anyStale } = await getPortfolio();
+  const { holdings, closed, summary, broker, pricesAsOf, lastSessionDate, anyStale } = await getPortfolio();
   const signals = await getSignals(holdings);
   const today = todayIso();
   const events = readUpcomingEvents(undefined, today);
@@ -79,7 +79,7 @@ async function Dashboard() {
           toneOf={summary.unrealized}
         />
         <Stat
-          label="Today's change"
+          label={!lastSessionDate || lastSessionDate === today ? "Today's change" : `Change on ${formatDate(lastSessionDate)}`}
           value={signedMoney(summary.dayChange)}
           sub={percent(summary.dayChangePct)}
           toneOf={summary.dayChange}
@@ -105,7 +105,7 @@ async function Dashboard() {
           toneOf={summary.totalReturn}
           small
         />
-        <Stat label="Holdings" value={String(holdings.length)} sub={pricesUpdatedAt ? `Prices as of ${timeIst(pricesUpdatedAt)}` : undefined} small />
+        <Stat label="Holdings" value={String(holdings.length)} sub={pricesAsOf ? `Prices as of ${whenIst(pricesAsOf, today)}` : undefined} small />
       </section>
 
       {soon.length > 0 && (
@@ -287,7 +287,8 @@ function BrokerStatus({
   return (
     <p className="text-xs text-zinc-500 dark:text-zinc-400">
       <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
-      Holdings synced from {broker.name} at {timeIst(broker.syncedAt)}
+      Holdings synced from {broker.name} {broker.syncedAt >= Date.parse(`${todayIso()}T00:00:00+05:30`) ? "at" : "on"}{" "}
+      {whenIst(broker.syncedAt, todayIso())}
     </p>
   );
 }
@@ -348,6 +349,11 @@ function timeIst(ms: number) {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/** A time, with the date too when it isn't today. */
+function whenIst(ms: number, today: string) {
+  return ms >= Date.parse(`${today}T00:00:00+05:30`) ? timeIst(ms) : dateTimeIst(ms);
 }
 
 function dateTimeIst(ms: number) {
